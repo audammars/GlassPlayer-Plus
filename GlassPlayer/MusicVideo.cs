@@ -62,9 +62,12 @@ static class MusicVideo
     }
 
     /// <summary>Downloads (or reuses) the video and returns the local file path.</summary>
+    /// <summary>Max video height to download (Settings → Full screen → Video quality).</summary>
+    public static int MaxHeight { get; set; } = 720;
+
     public static Task<string?> DownloadAsync(string id, bool fallbackFormat = false)
     {
-        string key = (fallbackFormat ? "mvb" : "mv") + id;
+        string key = (fallbackFormat ? "mvb" : MaxHeight >= 720 ? "mv" : "mv" + MaxHeight + "_") + id;
         lock (Gate)
         {
             if (Downloads.TryGetValue(key, out var running)) return running;
@@ -84,7 +87,7 @@ static class MusicVideo
             Directory.CreateDirectory(Cache.Dir);
             // Normal: 720p H.264 video-only. Fallback: classic 360p MP4, which every
             // Windows player handles if the first one won't open.
-            string format = fallbackFormat ? "18" : "bv*[vcodec^=avc1][height<=720][ext=mp4]/18";
+            string format = fallbackFormat ? "18" : $"bv*[vcodec^=avc1][height<={MaxHeight}][ext=mp4]/18";
             await Dlp.RunAsync($"-f \"{format}\" --no-playlist --no-warnings -q --no-progress -o \"{Path.Combine(Cache.Dir, key)}.%(ext)s\" \"https://www.youtube.com/watch?v={id}\"");
             return Cache.Find(key);
         }

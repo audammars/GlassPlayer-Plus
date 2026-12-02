@@ -158,6 +158,7 @@ public partial class MainWindow : Window
         {
             // Keep startup light: only sync metadata here. The embedded WebView2 player
             // is started lazily when the user actually plays a Spotify track.
+            if (!cfg.AutoSync) return;
             if (spotify is { SignedIn: true } && savedPlaylists.Any(p => !string.IsNullOrWhiteSpace(p.SpotifyId)))
                 _ = SyncPlaylistsAsync(false);
             if (scAccount is { SignedIn: true }) _ = SyncSoundCloudAsync(false);
@@ -167,6 +168,15 @@ public partial class MainWindow : Window
         LaunchToggle.IsChecked = cfg.LaunchSpotify;
         VolumeToggle.IsChecked = cfg.RememberVolume;
         GlowToggle.IsChecked = cfg.AmbientGlow;
+        AutoSyncToggle.IsChecked = cfg.AutoSync;
+        ResumeToggle.IsChecked = cfg.ResumeSession;
+        VideosToggle.IsChecked = cfg.FullscreenVideos;
+        AutoHideToggle.IsChecked = cfg.FullscreenAutoHide;
+        MusicVideo.MaxHeight = cfg.VideoQuality >= 720 ? 720 : 480;
+        (MusicVideo.MaxHeight >= 720 ? Quality720 : Quality480).IsChecked = true;
+        settingsScroller = new SmoothScroller(SettingsScroll);
+        var version = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
+        AboutVersion.Text = SettingsVersion.Text = $"GlassPlayer+ v{version?.ToString(3)}";
         if (!cfg.AmbientGlow) Ambient.Opacity = 0;
         if (cfg.RememberVolume) Volume.Value = cfg.Volume;
 
@@ -189,7 +199,7 @@ public partial class MainWindow : Window
 
         repeatMode = Enum.TryParse<RepeatMode>(cfg.Repeat, out var savedRepeat) ? savedRepeat : RepeatMode.Off;
         UpdateRepeatButton();
-        RestoreSession(); // last song (paused where you left it) + queue
+        if (cfg.ResumeSession) RestoreSession(); // last song (paused where you left it) + queue
 
         seekDebounce.Tick += async (_, _) => { seekDebounce.Stop(); await Safe(() => activeSp?.SeekAsync((int)(Seek.Value * 1000)) ?? Task.CompletedTask); };
         volDebounce.Tick += async (_, _) => { volDebounce.Stop(); await Safe(() => activeSp?.VolumeAsync((int)(Volume.Value * 100)) ?? Task.CompletedTask); };
@@ -908,7 +918,7 @@ public partial class MainWindow : Window
         media?.SetTrack(t);
         SyncProviderToTrack(t);
         if (lyricsOpen) _ = LoadLyricsAsync(t);
-        if (fullscreen) _ = LoadVideoAsync(t);
+        if (fullscreen && cfg.FullscreenVideos) _ = LoadVideoAsync(t);
         advanced = false;
         fallbackMs = t.DurationMs;
         if (PlayerPanel.Visibility != Visibility.Visible)
@@ -2392,7 +2402,7 @@ public partial class MainWindow : Window
             FullscreenBackdrop.Visibility = Visibility.Visible;
             FsArt.Source ??= ArtBrush.ImageSource;
             Anim(FullscreenBackdrop, OpacityProperty, 1, 420);
-            if (!ReferenceEquals(videoTrack, nowPlaying) || !videoReady) _ = LoadVideoAsync(nowPlaying);
+            if (cfg.FullscreenVideos && (!ReferenceEquals(videoTrack, nowPlaying) || !videoReady)) _ = LoadVideoAsync(nowPlaying);
         }
         else
         {
@@ -2524,7 +2534,7 @@ public partial class MainWindow : Window
     void FsIdle_Tick(object? sender, EventArgs e)
     {
         fsIdleTimer.Stop();
-        if (!fullscreen || !playing || PlayerControls.IsMouseOver || Seek.IsMouseCaptureWithin) return;
+        if (!fullscreen || !playing || !cfg.FullscreenAutoHide || PlayerControls.IsMouseOver || Seek.IsMouseCaptureWithin) return;
         fsControlsHidden = true;
         Anim(PlayerControls, OpacityProperty, 0, 500);
         // With the controls gone, ease the cover (and lyrics) down into the screen's real centre.
@@ -2735,12 +2745,16 @@ public partial class MainWindow : Window
         finally { SettingsSyncBtn.IsEnabled = true; }
     }
 
-    async void Sync_Click(object s, RoutedEventArgs e)
+    async void SpotifySync_Click(object s, RoutedEventArgs e) => await SyncPlaylistsAsync();
+
+    async void SoundCloudSync_Click(object s, RoutedEventArgs e)
     {
-        bool spotifyLinked = spotify is { Enabled: true, SignedIn: true } && savedPlaylists.Any(p => !string.IsNullOrWhiteSpace(p.SpotifyId));
-        bool soundCloud = scAccount is { SignedIn: true };
-        if (spotifyLinked || !soundCloud) await SyncPlaylistsAsync();
-        if (soundCloud) await SyncSoundCloudAsync(showStatus: true);
+        if (scAccount is not { SignedIn: true })
+        {
+            ScSyncStatus.Text = "Connect SoundCloud in Accounts above first.";
+            return;
+        }
+        await SyncSoundCloudAsync(showStatus: true);
     }
 
     // ---- SoundCloud account: Likes + library playlists become GlassPlayer playlists ----
@@ -2753,9 +2767,10 @@ public partial class MainWindow : Window
         scSyncing = true;
         void Say(string message)
         {
-            SettingsSyncStatus.Text = message;
+            ScSyncStatus.Text = message;
             if (showStatus) Status.Text = message;
         }
+        ScSyncBtn.IsEnabled = false;
         try
         {
             Say("Syncing your SoundCloud likes and playlists…");
@@ -2788,7 +2803,7 @@ public partial class MainWindow : Window
             Say("SoundCloud sync failed: " + ex.Message);
             try { File.AppendAllText(Path.Combine(DataFolder, "audio.log"), $"{DateTime.Now:HH:mm:ss} SoundCloud sync failed: {ex}\n"); } catch { }
         }
-        finally { scSyncing = false; }
+        finally { scSyncing = false; ScSyncBtn.IsEnabled = true; }
     }
 
     // Updates the playlist with this SoundCloud id (keeping any name/cover you changed) or adds it.
@@ -2954,6 +2969,7 @@ public partial class MainWindow : Window
             Anim(Sheet, OpacityProperty, 1, 350);
             Anim(SheetScale, ScaleTransform.ScaleXProperty, 1, 450);
             Anim(SheetScale, ScaleTransform.ScaleYProperty, 1, 450);
+            _ = RefreshCacheSizeAsync();
             await RefreshAccountsAsync();
         }
         else
@@ -2963,6 +2979,94 @@ public partial class MainWindow : Window
             Anim(SheetScale, ScaleTransform.ScaleXProperty, .94, 280);
             Anim(SheetScale, ScaleTransform.ScaleYProperty, .94, 280, () => { if (!settingsOpen) Overlay.Visibility = Visibility.Collapsed; });
         }
+    }
+
+    // ---- Settings sheet: sidebar navigation + scroll-follow ----
+    SmoothScroller? settingsScroller;
+    DateTime settingsNavLockUntil;
+
+    void SettingsNav_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not RadioButton { CommandParameter: string name } || FindName(name) is not FrameworkElement section) return;
+        double y = section.TranslatePoint(new Point(0, 0), SettingsSections).Y + SettingsSections.Margin.Top - 18;
+        settingsNavLockUntil = DateTime.UtcNow.AddMilliseconds(700); // don't let scroll-follow flicker during the glide
+        settingsScroller?.ScrollTo(y);
+    }
+
+    // Highlights the section you're reading in the sidebar.
+    void SettingsScroll_ScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        if (DateTime.UtcNow < settingsNavLockUntil) return;
+        RadioButton? current = null;
+        bool atBottom = SettingsScroll.VerticalOffset >= SettingsScroll.ScrollableHeight - 2;
+        foreach (var nav in SettingsNav.Children.OfType<RadioButton>())
+        {
+            if (nav.CommandParameter is not string name || FindName(name) is not FrameworkElement section) continue;
+            double top = section.TranslatePoint(new Point(0, 0), SettingsSections).Y + SettingsSections.Margin.Top;
+            if (top - 60 <= SettingsScroll.VerticalOffset || atBottom && ReferenceEquals(nav, SettingsNav.Children[^1])) current = nav;
+        }
+        if (current != null && current.IsChecked != true) current.IsChecked = true;
+    }
+
+    void Quality_Checked(object sender, RoutedEventArgs e)
+    {
+        if (sender is not RadioButton { Tag: string tag } || !int.TryParse(tag, out int height)) return;
+        MusicVideo.MaxHeight = height;
+        if (cfg.VideoQuality != height) { cfg.VideoQuality = height; cfg.Save(); }
+    }
+
+    async Task RefreshCacheSizeAsync()
+    {
+        CacheSizeText.Text = "Calculating…";
+        var (bytes, files) = await Task.Run(() =>
+        {
+            try
+            {
+                if (!Directory.Exists(Cache.Dir)) return (0L, 0);
+                var all = new DirectoryInfo(Cache.Dir).GetFiles();
+                return (all.Sum(f => f.Length), all.Length);
+            }
+            catch { return (0L, 0); }
+        });
+        CacheSizeText.Text = files == 0
+            ? "Empty"
+            : $"{bytes / 1048576.0:0.#} MB in {files:N0} file{(files == 1 ? "" : "s")} • cleared automatically after 3 days";
+    }
+
+    async void ClearCache_Click(object sender, RoutedEventArgs e)
+    {
+        ClearCacheBtn.IsEnabled = false;
+        var (freed, skipped) = await Task.Run(() =>
+        {
+            long total = 0; int busy = 0;
+            if (Directory.Exists(Cache.Dir))
+                foreach (var f in new DirectoryInfo(Cache.Dir).GetFiles())
+                {
+                    try { long size = f.Length; f.Delete(); total += size; }
+                    catch { busy++; } // e.g. the song playing right now
+                }
+            return (total, busy);
+        });
+        await RefreshCacheSizeAsync();
+        if (freed > 0 || skipped > 0)
+            CacheSizeText.Text = $"Freed {freed / 1048576.0:0.#} MB" + (skipped > 0 ? $" • {skipped} in use, kept" : "");
+        ClearCacheBtn.IsEnabled = true;
+    }
+
+    void OpenDataFolder_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Directory.CreateDirectory(DataFolder);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{DataFolder}\"") { UseShellExecute = true });
+        }
+        catch { }
+    }
+
+    void OpenLink_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string url } || !url.StartsWith("https://")) return;
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
     }
 
     void SetAvatar(string? url, string initial)
@@ -3094,6 +3198,20 @@ public partial class MainWindow : Window
             case "Launch": cfg.LaunchSpotify = on; Spotify.AutoLaunch = on; break;
             case "Volume": cfg.RememberVolume = on; break;
             case "Glow": cfg.AmbientGlow = on; Anim(Ambient, OpacityProperty, on ? 1 : 0, 600); break;
+            case "AutoSync": cfg.AutoSync = on; break;
+            case "Resume": cfg.ResumeSession = on; break;
+            case "AutoHide":
+                cfg.FullscreenAutoHide = on;
+                if (!on) ShowFullscreenControls();
+                break;
+            case "Videos":
+                cfg.FullscreenVideos = on;
+                if (fullscreen)
+                {
+                    if (on) _ = LoadVideoAsync(nowPlaying);
+                    else { StopVideo(); videoTrack = null; }
+                }
+                break;
         }
         cfg.Save();
     }
