@@ -1,51 +1,88 @@
 # GlassPlayer
 
-A simple music player for Windows with a clean look inspired by Windows 11. Supports Spotify, SoundCloud and local music files.
+A music player for Windows with a frosted-glass look. Play Spotify, SoundCloud, YouTube Music and your own music files from one smooth, minimal app.
+
+> This is a fork of [Jonzu00/GlassPlayer](https://github.com/Jonzu00/GlassPlayer), extended with many new features (see [What's new in this fork](#whats-new-in-this-fork)). Licensed under GPL-3.0 like the original.
 
 ## Features
 
-- Windows 11 Acrylic styling
-- Spotify support
-- SoundCloud support
-- Play local music files
-- Simple and clean interface
+- **Spotify**: sign in with Premium and play inside GlassPlayer (no Spotify app needed); your playlists sync automatically
+- **SoundCloud**: search and stream instantly, or sign in to bring in your Likes and playlists
+- **YouTube Music** search, and **local music files**
+- **Synced lyrics**: Spotify-style lyrics that follow the song; click a line to jump to it
+- **Full screen**: big centred cover over a blurred backdrop, with the song's **official music video** playing silently behind it when one exists
+- **Mini player**: small always-on-top window with cover and controls
+- **Media keys**: keyboard play/pause/next/previous and the Windows media overlay work
+- **Resume**: reopens on the song you were playing, paused where you left it, with your queue
+- **Queue, shuffle, repeat** (off / all / one)
+- If Spotify can't play a song in your country, GlassPlayer finds the same song on SoundCloud or YouTube Music and plays it from there
+- Smooth scrolling and animations, Windows 11 acrylic styling
 
-## Getting started
+### Keyboard shortcuts
 
-### Download
+| Key | Action |
+|---|---|
+| Space | Play / pause |
+| Ctrl+← / Ctrl+→ | Previous / next |
+| Ctrl+S | Shuffle |
+| R | Repeat (off / all / one) |
+| L | Lyrics |
+| F or F11 | Full screen |
+| M | Mini player |
+| Esc | Close lyrics / full screen / search |
 
-You can find the source code here:
+## Download
 
-[GlassPlayer on GitHub](https://github.com/Jonzu00/GlassPlayer)
+Get the latest version from the [Releases](../../releases) page: download the zip, extract it anywhere and run `GlassPlayer.exe`.
 
-### Building from source
-
-You'll need Windows and Visual Studio with the .NET desktop development tools installed.
-
-1. Clone the repository or download the source code.
-2. Open the project folder.
-3. Open the `.csproj` file in Visual Studio, if available.
-4. Let Visual Studio restore the required NuGet packages.
-5. Select `Release` as the build configuration.
-6. Build the project.
-
-You can find the compiled files in the project's output folder, usually under `bin/Release`.
+GlassPlayer needs the free [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) (x64). Windows will offer to install it the first time if it's missing.
 
 ## Spotify setup
 
-If you want to use Spotify, you'll need your own Spotify Developer API credentials.
+Spotify playback needs a **Spotify Premium** account and your own free Spotify Client ID:
 
-1. Go to the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard).
-2. Log in and create a new app.
-3. Copy your Client ID.
-4. Add it to the configuration used by GlassPlayer.
+1. Go to the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), log in and create an app.
+2. Add this Redirect URI to the app: `http://127.0.0.1:5543/callback`
+3. Tick **Web API** and **Web Playback SDK**, then save.
+4. Copy the app's **Client ID**.
+5. Create the file `%AppData%\GlassPlayer\config.json` (paste that path into File Explorer's address bar to open the folder) with:
 
-Make sure to follow the Spotify setup required by the project. Keep any private credentials secure and don't upload them to GitHub.
+   ```json
+   {
+     "SPOTIFY_CLIENT_ID": "your-client-id-here"
+   }
+   ```
 
-## Local music
+6. Restart GlassPlayer and connect Spotify in **Settings**.
 
-You can also use GlassPlayer to listen to music stored on your computer, without setting up Spotify.
+New Spotify apps start in development mode, which only allows accounts you add under **User Management** in the dashboard. Add your own Spotify account there.
+
+## SoundCloud
+
+Search and playback work without an account. To bring in your Likes and playlists, open **Settings → SoundCloud → Connect** and sign in on SoundCloud's page. Your login is stored encrypted on your PC only. Signing in with email/password, Apple or Facebook works; Google sign-in is blocked inside apps by Google.
+
+## Building from source
+
+You need Windows and the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) (or Visual Studio 2022 with the .NET desktop workload).
+
+```
+git clone https://github.com/audammars/GlassPlayer.git
+cd GlassPlayer/GlassPlayer
+dotnet run
+```
+
+GlassPlayer downloads [yt-dlp](https://github.com/yt-dlp/yt-dlp) into `%LocalAppData%\GlassPlayer\tools` the first time it needs it (YouTube Music playback, music videos).
+
+## What's new in this fork
+
+- Smooth pixel scrolling, draggable scrollbar, reworked animations and a new glass button design
+- SoundCloud / Spotify switch that filters playlists and searches by service
+- Synced lyrics (via [LRCLIB](https://lrclib.net)), full screen with official music-video backdrops
+- SoundCloud account sign-in with Likes and playlist sync, and instant SoundCloud streaming
+- Region-locked Spotify songs play from SoundCloud / YouTube Music instead of failing
+- Media keys, Windows media overlay, resume where you left off, repeat, mini player
 
 ## License
 
-GlassPlayer is licensed under the GNU General Public License v3.0. See [LICENSE](LICENSE) for more information.
+GlassPlayer is licensed under the GNU General Public License v3.0. See [LICENSE](LICENSE).
+Original project by [Jonzu00](https://github.com/Jonzu00/GlassPlayer).

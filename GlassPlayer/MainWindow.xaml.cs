@@ -2985,7 +2985,7 @@ public partial class MainWindow : Window
         if (spotify == null || !spotify.Enabled)
         {
             SpotifyName.Text = "Spotify";
-            SpotifyDetail.Text = "Add SPOTIFY_CLIENT_ID to config.json to turn it on.";
+            SpotifyDetail.Text = @"Add your free Spotify Client ID to %AppData%\GlassPlayer\config.json to turn it on (see the README).";
             SpotifyAction.Visibility = Visibility.Collapsed;
             SetAvatar(null, "S");
             return;

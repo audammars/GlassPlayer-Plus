@@ -4,5 +4,8 @@ obj/
 *.user
 .vs/
 
+# Release packaging output
+release/
+
 # Local backups (contain personal playlist data)
 _backup*/

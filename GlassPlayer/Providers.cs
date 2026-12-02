@@ -30,19 +30,29 @@ public interface IProvider
     Task<string?> ResolveAsync(Track t);
 }
 
+/// <summary>
+/// Settings like SPOTIFY_CLIENT_ID. Looked up in order: environment variable, your personal
+/// %AppData%\GlassPlayer\config.json (survives updates and is never part of the source),
+/// then the config.json next to the app.
+/// </summary>
 static class Config
 {
-    static readonly Dictionary<string, string> file = Load();
-    static Dictionary<string, string> Load()
+    public static readonly string UserFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GlassPlayer", "config.json");
+    static readonly Dictionary<string, string> user = Load(UserFile);
+    static readonly Dictionary<string, string> app = Load(Path.Combine(AppContext.BaseDirectory, "config.json"));
+
+    static Dictionary<string, string> Load(string path)
     {
-        try { return JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "config.json"))) ?? new(); }
+        try { return JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(path)) ?? new(); }
         catch { return new(); }
     }
+
     public static string? Get(string key)
     {
         var env = Environment.GetEnvironmentVariable(key);
         if (!string.IsNullOrWhiteSpace(env)) return env;
-        return file.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v) ? v : null;
+        if (user.TryGetValue(key, out var u) && !string.IsNullOrWhiteSpace(u)) return u;
+        return app.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v) ? v : null;
     }
 }
 
