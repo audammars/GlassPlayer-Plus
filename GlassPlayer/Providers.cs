@@ -538,13 +538,43 @@ class Spotify : IProvider
     }
 
     // ---- API ----
+    /// <summary>When Spotify last said "too many requests", the time it said to wait until.</summary>
+    public DateTime RateLimitedUntil { get; private set; }
+
     async Task<HttpResponseMessage> SendAsync(HttpMethod m, string url, object? body = null)
     {
-        var req = new HttpRequestMessage(m, "https://api.spotify.com/v1" + url);
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await TokenAsync());
-        if (m != HttpMethod.Get)
-            req.Content = body != null ? new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json") : new StringContent("");
-        return await Http.SendAsync(req);
+        for (int attempt = 0; ; attempt++)
+        {
+            var req = new HttpRequestMessage(m, "https://api.spotify.com/v1" + url);
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await TokenAsync());
+            if (m != HttpMethod.Get)
+                req.Content = body != null ? new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json") : new StringContent("");
+            var res = await Http.SendAsync(req);
+            if (res.StatusCode != HttpStatusCode.TooManyRequests) return res;
+
+            // 429: Spotify says how long to wait. Short pauses are waited out quietly (twice at
+            // most); long ones are reported so nothing keeps hammering the API.
+            var wait = res.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(5);
+            if (wait <= TimeSpan.FromSeconds(20) && attempt < 2)
+            {
+                await Task.Delay(wait + TimeSpan.FromMilliseconds(250));
+                continue;
+            }
+            RateLimitedUntil = DateTime.UtcNow + wait;
+            throw new SpotifyRateLimitedException(wait);
+        }
+    }
+
+    /// <summary>
+    /// The playlist's current version stamp (changes whenever songs are added, removed or
+    /// moved). One cheap request; lets sync skip playlists that haven't changed.
+    /// </summary>
+    public async Task<string?> PlaylistSnapshotAsync(string id)
+    {
+        var res = await SendAsync(HttpMethod.Get, $"/playlists/{id}?fields=snapshot_id");
+        if (!res.IsSuccessStatusCode) return null;
+        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+        return doc.RootElement.TryGetProperty("snapshot_id", out var s) ? s.GetString() : null;
     }
 
     public async Task<List<Track>> SearchAsync(string q)
@@ -824,6 +854,19 @@ class Spotify : IProvider
         return (e.GetProperty("is_playing").GetBoolean(), e.GetProperty("progress_ms").GetInt32(),
                 item.GetProperty("duration_ms").GetInt32(), item.GetProperty("uri").GetString());
     }
+}
+
+/// <summary>Spotify asked us to slow down (HTTP 429) for longer than is worth waiting inline.</summary>
+class SpotifyRateLimitedException : Exception
+{
+    public TimeSpan RetryAfter { get; }
+    public SpotifyRateLimitedException(TimeSpan retryAfter)
+        : base("Spotify is limiting requests right now. " + (retryAfter.TotalMinutes >= 90
+            ? $"Try again in about {Math.Ceiling(retryAfter.TotalHours):0} hours."
+            : retryAfter.TotalMinutes >= 1.5
+                ? $"Try again in about {Math.Ceiling(retryAfter.TotalMinutes):0} minutes."
+                : "Try again in a minute."))
+        => RetryAfter = retryAfter;
 }
 
 /// <summary>Spotify won't play this particular track for this account (region lock, takedown…).</summary>

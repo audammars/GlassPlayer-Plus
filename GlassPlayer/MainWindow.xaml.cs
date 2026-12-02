@@ -25,6 +25,8 @@ public sealed class SavedPlaylist
 {
     public string Name { get; set; } = "Imported playlist";
     public string SpotifyId { get; set; } = "";
+    // Spotify's version stamp from the last sync: unchanged = nothing to download.
+    public string SpotifySnapshot { get; set; } = "";
     // Set for playlists imported from your SoundCloud account ("likes" = your Likes).
     public string SoundCloudId { get; set; } = "";
     // Optional user-selected local image path. Empty means use the first track's art.
@@ -159,7 +161,7 @@ public partial class MainWindow : Window
             // Keep startup light: only sync metadata here. The embedded WebView2 player
             // is started lazily when the user actually plays a Spotify track.
             if (!cfg.AutoSync) return;
-            if (spotify is { SignedIn: true } && savedPlaylists.Any(p => !string.IsNullOrWhiteSpace(p.SpotifyId)))
+            if (spotify is { SignedIn: true } && savedPlaylists.Any(p => !string.IsNullOrWhiteSpace(p.SpotifyId)) && !SpotifyCoolingDown())
                 _ = SyncPlaylistsAsync(false);
             if (scAccount is { SignedIn: true }) _ = SyncSoundCloudAsync(false);
         };
@@ -2709,6 +2711,12 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (SpotifyCoolingDown())
+        {
+            SetSyncMessage($"Spotify asked GlassPlayer+ to pause syncing until {cfg.SpotifyCooldownUntilUtc.ToLocalTime():t}. Your saved playlists are kept as they are.");
+            return;
+        }
+
         var linked = savedPlaylists.Where(p => !string.IsNullOrWhiteSpace(p.SpotifyId)).ToList();
         if (linked.Count == 0)
         {
@@ -2721,21 +2729,42 @@ public partial class MainWindow : Window
         if (showStatus) Status.Text = SettingsSyncStatus.Text;
         int added = 0;
         int synced = 0;
+        int unchanged = 0;
         try
         {
             foreach (var playlist in linked)
             {
-                SettingsSyncStatus.Text = $"Syncing {playlist.Name}… ({synced + 1}/{linked.Count})";
+                SettingsSyncStatus.Text = $"Checking {playlist.Name}… ({synced + unchanged + 1}/{linked.Count})";
+                // One cheap request first: if Spotify's version stamp hasn't changed since the
+                // last sync, there's nothing to download (saves ~30 requests for a big playlist).
+                var snapshot = await spotify.PlaylistSnapshotAsync(playlist.SpotifyId);
+                if (snapshot != null && snapshot == playlist.SpotifySnapshot && playlist.Tracks.Count > 0)
+                {
+                    unchanged++;
+                    continue;
+                }
+                SettingsSyncStatus.Text = $"Syncing {playlist.Name}… ({synced + unchanged + 1}/{linked.Count})";
                 var latest = await spotify.PlaylistAsync(playlist.SpotifyId);
                 var oldKeys = new HashSet<string>(playlist.Tracks.Select(TrackKey), StringComparer.OrdinalIgnoreCase);
                 added += latest.Count(t => !oldKeys.Contains(TrackKey(t)));
                 playlist.Tracks = latest;
+                playlist.SpotifySnapshot = snapshot ?? "";
                 AddToLibrary(latest);
                 synced++;
             }
             SavePlaylists();
-            RefreshViewAfterSync();
-            SetSyncMessage($"Sync complete • {synced} playlist{(synced == 1 ? "" : "s")} updated, {added:N0} new track{(added == 1 ? "" : "s")}.");
+            if (synced > 0) RefreshViewAfterSync();
+            SetSyncMessage(synced == 0
+                ? $"Spotify is up to date • {unchanged} playlist{(unchanged == 1 ? "" : "s")} checked, no changes."
+                : $"Spotify synced • {synced} playlist{(synced == 1 ? "" : "s")} updated, {added:N0} new track{(added == 1 ? "" : "s")}" + (unchanged > 0 ? $", {unchanged} unchanged." : "."));
+        }
+        catch (SpotifyRateLimitedException ex)
+        {
+            if (synced > 0) SavePlaylists(); // keep whatever finished before the limit hit
+            // Remember it across restarts so neither startup sync nor the button retries early.
+            cfg.SpotifyCooldownUntilUtc = DateTime.UtcNow + ex.RetryAfter;
+            cfg.Save();
+            SetSyncMessage(ex.Message + " Your saved playlists are kept as they are.");
         }
         catch (Exception ex)
         {
@@ -2748,6 +2777,8 @@ public partial class MainWindow : Window
     }
 
     async void SpotifySync_Click(object s, RoutedEventArgs e) => await SyncPlaylistsAsync();
+
+    bool SpotifyCoolingDown() => DateTime.UtcNow < cfg.SpotifyCooldownUntilUtc;
 
     async void SoundCloudSync_Click(object s, RoutedEventArgs e)
     {
