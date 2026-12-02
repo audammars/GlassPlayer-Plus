@@ -1,8 +1,12 @@
-# GlassPlayer
+# GlassPlayer+
 
 A music player for Windows with a frosted-glass look. Play Spotify, SoundCloud, YouTube Music and your own music files from one smooth, minimal app.
 
-> This is a fork of [Jonzu00/GlassPlayer](https://github.com/Jonzu00/GlassPlayer), extended with many new features (see [What's new in this fork](#whats-new-in-this-fork)). Licensed under GPL-3.0 like the original.
+**Heavily inspired by** [Jonzu00](https://github.com/Jonzu00) ([original GlassPlayer](https://github.com/Jonzu00/GlassPlayer))
+
+**Improved by** [audammars](https://github.com/audammars)
+
+> GlassPlayer+ is built on the original GlassPlayer source code and extends it with many new features (see [What's new in GlassPlayer+](#whats-new-in-glassplayer)). It's licensed under GPL-3.0, like the original.
 
 ## Features
 
@@ -66,14 +70,14 @@ Search and playback work without an account. To bring in your Likes and playlist
 You need Windows and the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) (or Visual Studio 2022 with the .NET desktop workload).
 
 ```
-git clone https://github.com/audammars/GlassPlayer.git
-cd GlassPlayer/GlassPlayer
+git clone https://github.com/audammars/GlassPlayer-Plus.git
+cd GlassPlayer-Plus/GlassPlayer
 dotnet run
 ```
 
 GlassPlayer downloads [yt-dlp](https://github.com/yt-dlp/yt-dlp) into `%LocalAppData%\GlassPlayer\tools` the first time it needs it (YouTube Music playback, music videos).
 
-## What's new in this fork
+## What's new in GlassPlayer+
 
 - Smooth pixel scrolling, draggable scrollbar, reworked animations and a new glass button design
 - SoundCloud / Spotify switch that filters playlists and searches by service
@@ -84,5 +88,6 @@ GlassPlayer downloads [yt-dlp](https://github.com/yt-dlp/yt-dlp) into `%LocalApp
 
 ## License
 
-GlassPlayer is licensed under the GNU General Public License v3.0. See [LICENSE](LICENSE).
-Original project by [Jonzu00](https://github.com/Jonzu00/GlassPlayer).
+GlassPlayer+ is licensed under the GNU General Public License v3.0. See [LICENSE](LICENSE).
+
+Based on the original [GlassPlayer](https://github.com/Jonzu00/GlassPlayer) by Jonzu00.
