@@ -1,0 +1,8 @@
+# Build output
+bin/
+obj/
+*.user
+.vs/
+
+# Local backups (contain personal playlist data)
+_backup*/
