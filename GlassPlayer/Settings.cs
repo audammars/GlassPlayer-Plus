@@ -12,6 +12,7 @@ class AppSettings
     public bool RememberVolume { get; set; } = true;
     public double Volume { get; set; } = 0.8;
     public string LastProvider { get; set; } = "SoundCloud";
+    public string Repeat { get; set; } = "Off"; // Off / All / One
 
     static readonly string File_ = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GlassPlayer", "settings.json");
 

@@ -975,8 +975,10 @@
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
                             <Button x:Name="ShuffleBtn" Style="{StaticResource GlassIcon}" Width="40" Height="32" FontSize="14" Content="&#xE8B1;" ToolTip="Shuffle is off (Ctrl+S)" Click="Shuffle_Click"/>
+                            <Button x:Name="RepeatBtn" Style="{StaticResource GlassIcon}" Width="40" Height="32" FontSize="14" Content="&#xE8EE;" ToolTip="Repeat is off (R)" Margin="8,0,0,0" Click="Repeat_Click"/>
                             <Button x:Name="LyricsBtn" Style="{StaticResource GlassIcon}" Width="40" Height="32" FontSize="14" Content="&#xE720;" ToolTip="Show lyrics (L)" Margin="8,0,0,0" Click="Lyrics_Click"/>
                             <Button x:Name="FullscreenBtn" Style="{StaticResource GlassIcon}" Width="40" Height="32" FontSize="13" Content="&#xE740;" ToolTip="Full screen (F)" Margin="8,0,0,0" Click="Fullscreen_Click"/>
+                            <Button x:Name="MiniBtn" Style="{StaticResource GlassIcon}" Width="40" Height="32" FontSize="13" Content="&#xE8A7;" ToolTip="Mini player (M)" Margin="8,0,0,0" Click="Mini_Click"/>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,5,0,0">
                             <TextBlock Text="&#xE767;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Opacity=".6" VerticalAlignment="Center" Margin="0,0,12,0"/>

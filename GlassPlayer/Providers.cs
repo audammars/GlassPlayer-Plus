@@ -120,6 +120,15 @@ static class Dlp
         return output;
     }
 
+    /// <summary>Asks yt-dlp for a direct audio stream URL (no download). Null if none.</summary>
+    public static async Task<string?> StreamUrlAsync(string url)
+    {
+        await EnsureAsync();
+        var output = await RunAsync($"-g -f \"bestaudio[protocol^=http]/bestaudio\" --no-playlist --no-warnings \"{url}\"");
+        var first = output.Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim();
+        return first != null && first.StartsWith("http") ? first : null;
+    }
+
     /// <summary>Downloads the audio of a page to the cache and returns the local file path.</summary>
     public static async Task<string> DownloadAsync(string url, string key)
     {
@@ -199,10 +208,17 @@ class SoundCloud : IProvider
         {
             if (!t.TryGetProperty("title", out var titleEl)) return null; // id-only stub
             if (t.TryGetProperty("policy", out var pol) && pol.GetString() is "SNIP" or "BLOCK") return null; // 30s previews / blocked
-            string? progressive = null;
+            // Prefer the plain MP3 stream; many newer tracks only offer HLS, which VLC also
+            // streams. Encrypted (DRM) HLS variants are skipped.
+            string? progressive = null, hls = null;
             if (t.TryGetProperty("media", out var media) && media.TryGetProperty("transcodings", out var tr))
                 foreach (var x in tr.EnumerateArray())
-                    if (x.GetProperty("format").GetProperty("protocol").GetString() == "progressive") progressive = x.GetProperty("url").GetString();
+                {
+                    string? protocol = x.GetProperty("format").GetProperty("protocol").GetString();
+                    if (protocol == "progressive") progressive ??= x.GetProperty("url").GetString();
+                    else if (protocol == "hls") hls ??= x.GetProperty("url").GetString();
+                }
+            progressive ??= hls;
             string auth = t.TryGetProperty("track_authorization", out var ta) ? ta.GetString() ?? "" : "";
             string? art = t.TryGetProperty("artwork_url", out var a) && a.ValueKind == JsonValueKind.String ? a.GetString() : null;
             if (art == null && t.GetProperty("user").TryGetProperty("avatar_url", out var av) && av.ValueKind == JsonValueKind.String) art = av.GetString();
@@ -236,7 +252,9 @@ class SoundCloud : IProvider
         return list;
     }
 
-    // Returns a local file path (downloaded into the cache) so playback is rock solid.
+    // Streams instead of downloading first, so songs start almost immediately. Previously
+    // played songs still come from the local cache; MP3 streams are also saved in the
+    // background so replays work offline-fast.
     public async Task<string?> ResolveAsync(Track t)
     {
         var key = "sc" + t.Id;
@@ -254,17 +272,33 @@ class SoundCloud : IProvider
                 res.EnsureSuccessStatusCode();
                 using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
                 var media = doc.RootElement.GetProperty("url").GetString()!;
-                var path = Cache.PathFor(key, "mp3");
-                using (var s = await Http.GetStreamAsync(media))
-                using (var f = File.Create(path + ".tmp"))
-                    await s.CopyToAsync(f);
-                File.Move(path + ".tmp", path, true);
-                return path;
+                bool isHls = parts[0].Contains("/hls", StringComparison.OrdinalIgnoreCase) || media.Contains(".m3u8", StringComparison.OrdinalIgnoreCase);
+                if (!isHls) _ = Task.Run(() => SaveToCacheAsync(media, key));
+                return media; // VLC streams this URL directly
             }
             catch { }
         }
-        if (t.OpenUri != null) return await Dlp.DownloadAsync(t.OpenUri, key);
+        // No usable stream info (e.g. results from the yt-dlp search fallback): ask yt-dlp for
+        // a direct stream URL first, and only download the file if that fails.
+        if (t.OpenUri != null)
+        {
+            try { if (await Dlp.StreamUrlAsync(t.OpenUri) is { } direct) return direct; } catch { }
+            return await Dlp.DownloadAsync(t.OpenUri, key);
+        }
         return null;
+    }
+
+    static async Task SaveToCacheAsync(string media, string key)
+    {
+        try
+        {
+            var path = Cache.PathFor(key, "mp3");
+            using (var s = await Http.GetStreamAsync(media))
+            using (var f = File.Create(path + ".tmp"))
+                await s.CopyToAsync(f);
+            File.Move(path + ".tmp", path, true);
+        }
+        catch { try { File.Delete(Cache.PathFor(key, "mp3") + ".tmp"); } catch { } }
     }
 }
 

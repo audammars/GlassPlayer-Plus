@@ -175,16 +175,33 @@ public partial class MainWindow : Window
 
         StartEngine(); // VLC loads in the background so the window opens instantly
 
+        // Keyboard media keys + the Windows media overlay.
+        try
+        {
+            media = new MediaSession(Dispatcher);
+            media.Play += () => { if (!playing) PlayPause_Click(this, new RoutedEventArgs()); };
+            media.Pause += () => { if (playing) PlayPause_Click(this, new RoutedEventArgs()); };
+            media.Next += () => Step(1);
+            media.Previous += () => Step(-1);
+            media.SeekRequested += at => { if (Seek.Maximum > 0) Seek.Value = Math.Min(Seek.Maximum, at.TotalSeconds); };
+        }
+        catch { media = null; }
+
+        repeatMode = Enum.TryParse<RepeatMode>(cfg.Repeat, out var savedRepeat) ? savedRepeat : RepeatMode.Off;
+        UpdateRepeatButton();
+        RestoreSession(); // last song (paused where you left it) + queue
+
         seekDebounce.Tick += async (_, _) => { seekDebounce.Stop(); await Safe(() => activeSp?.SeekAsync((int)(Seek.Value * 1000)) ?? Task.CompletedTask); };
         volDebounce.Tick += async (_, _) => { volDebounce.Stop(); await Safe(() => activeSp?.VolumeAsync((int)(Volume.Value * 100)) ?? Task.CompletedTask); };
 
         timer.Tick += async (_, _) =>
         {
             if (activeSp != null) { await RemoteTickAsync(activeSp); return; }
-            if (engine == null) return;
+            if (engine == null || pendingResume != null) return; // restored song: keep showing its saved position
             long len = engine.LengthMs > 0 ? engine.LengthMs : fallbackMs;
             if (len <= 0) return;
             long pos = Math.Max(0, engine.TimeMs);
+            media?.SetTimeline(pos, len);
             updating = true;
             Seek.Maximum = len / 1000.0;
             if (!Seek.IsMouseCaptureWithin) Seek.Value = pos / 1000.0;
@@ -231,6 +248,7 @@ public partial class MainWindow : Window
         cfg.Volume = Volume.Value;
         cfg.Save();
         SaveLibrary();
+        SaveSession();
         base.OnClosed(e);
         Environment.Exit(0); // make sure no background audio/web processes keep Glass alive
     }
@@ -249,7 +267,7 @@ public partial class MainWindow : Window
         {
             if (activeSp != null) return;
             if ((DateTime.UtcNow - playStart).TotalSeconds < 3) { Status.Text = "Couldn't play this track. Try another one."; SetPlaying(false); return; }
-            if (cfg.Autoplay) Step(1); else SetPlaying(false);
+            OnTrackFinished();
         };
         eng.Failed += msg => { Status.Text = msg; SetPlaying(false); };
         engine = eng;
@@ -514,7 +532,8 @@ public partial class MainWindow : Window
         Cur.Text = Fmt(TimeSpan.FromMilliseconds(pos));
         Dur.Text = Fmt(TimeSpan.FromMilliseconds(rDuration));
         updating = false;
-        if (rPlaying && pos >= rDuration - 1500 && !advanced) { advanced = true; if (cfg.Autoplay) Step(1); }
+        media?.SetTimeline(pos, rDuration);
+        if (rPlaying && pos >= rDuration - 1500 && !advanced) { advanced = true; OnTrackFinished(); }
     }
 
     // ---- search ----
@@ -655,6 +674,14 @@ public partial class MainWindow : Window
         else if (e.Key == Key.L && Keyboard.Modifiers == ModifierKeys.None && PlayerPanel.Visibility == Visibility.Visible)
         {
             ToggleLyrics(!lyricsOpen); e.Handled = true;
+        }
+        else if (e.Key == Key.R && Keyboard.Modifiers == ModifierKeys.None && PlayerPanel.Visibility == Visibility.Visible)
+        {
+            Repeat_Click(this, new RoutedEventArgs()); e.Handled = true;
+        }
+        else if (e.Key == Key.M && Keyboard.Modifiers == ModifierKeys.None && PlayerPanel.Visibility == Visibility.Visible)
+        {
+            EnterMiniPlayer(); e.Handled = true;
         }
         else if ((e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.None || e.Key == Key.F11) && PlayerPanel.Visibility == Visibility.Visible)
         {
@@ -870,13 +897,15 @@ public partial class MainWindow : Window
     }
 
     // ---- playback ----
-    async Task PlayAsync(Track t)
+    async Task PlayAsync(Track t, long startAtMs = 0)
     {
         // Each click gets a generation number. Rapid skips invalidate any older
         // resolver/play request, and the semaphore prevents providers from starting
         // two tracks concurrently.
         int requestId = Interlocked.Increment(ref playbackRequestId);
+        pendingResume = null;
         nowPlaying = t;
+        media?.SetTrack(t);
         SyncProviderToTrack(t);
         if (lyricsOpen) _ = LoadLyricsAsync(t);
         if (fullscreen) _ = LoadVideoAsync(t);
@@ -966,6 +995,11 @@ public partial class MainWindow : Window
                 SetPlaying(true);
                 Status.Text = $"Playing on {device}";
                 await Safe(() => sp.VolumeAsync((int)(Volume.Value * 100)));
+                if (startAtMs > 0 && requestId == Volatile.Read(ref playbackRequestId))
+                {
+                    await Safe(() => sp.SeekAsync((int)startAtMs));
+                    rProgress = (int)startAtMs; rStamp = DateTime.UtcNow; lastPoll = DateTime.UtcNow;
+                }
             }
             else
             {
@@ -982,6 +1016,7 @@ public partial class MainWindow : Window
                 playStart = DateTime.UtcNow;
                 SetPlaying(true);
                 Status.Text = "";
+                if (startAtMs > 0) _ = SeekEngineWhenReadyAsync(startAtMs, requestId);
             }
         }
         catch (Exception ex)
@@ -1027,10 +1062,169 @@ public partial class MainWindow : Window
     {
         playing = on;
         PlayBtn.Content = on ? "\uE769" : "\uE768";
+        media?.SetPlaying(on);
     }
+
+    // A stream needs a moment before it can be seeked; wait until it's actually playing.
+    async Task SeekEngineWhenReadyAsync(long ms, int requestId)
+    {
+        for (int i = 0; i < 60; i++)
+        {
+            await Task.Delay(150);
+            if (requestId != Volatile.Read(ref playbackRequestId) || engine == null) return;
+            if (engine.LengthMs > 0 && engine.TimeMs > 0) { engine.TimeMs = ms; return; }
+        }
+    }
+
+    // ---- what happens when a song ends: repeat one / next / stop at the end ----
+    enum RepeatMode { Off, All, One }
+    RepeatMode repeatMode;
+    MediaSession? media;
+
+    void OnTrackFinished()
+    {
+        if (repeatMode == RepeatMode.One && nowPlaying != null) { _ = PlayAsync(nowPlaying); return; }
+        if (!cfg.Autoplay) { SetPlaying(false); return; }
+        if (repeatMode == RepeatMode.Off && queuedTracks.Count == 0 && !shuffleEnabled && IsLastInList())
+        {
+            SetPlaying(false);
+            Status.Text = "End of the playlist. Turn on repeat to loop it.";
+            return;
+        }
+        Step(1); // wraps around to the first song when repeat is on
+    }
+
+    bool IsLastInList()
+    {
+        if (nowPlaying == null) return false;
+        var rows = (showingQueue
+                ? (queueReturnPlaylist?.Tracks ?? library).Select(ToRow)
+                : List.Items.Cast<object>().OfType<LibraryRow>())
+            .Where(row => row.Track != null).ToList();
+        int index = rows.FindIndex(row => TrackKey(row.Track!) == TrackKey(nowPlaying));
+        return index >= 0 && index == rows.Count - 1;
+    }
+
+    void Repeat_Click(object sender, RoutedEventArgs e)
+    {
+        repeatMode = (RepeatMode)(((int)repeatMode + 1) % 3);
+        cfg.Repeat = repeatMode.ToString();
+        cfg.Save();
+        UpdateRepeatButton();
+        Status.Text = repeatMode switch
+        {
+            RepeatMode.All => "Repeat is on: the playlist loops.",
+            RepeatMode.One => "Repeating this song.",
+            _ => "Repeat is off."
+        };
+    }
+
+    void UpdateRepeatButton()
+    {
+        RepeatBtn.Content = repeatMode == RepeatMode.One ? "\uE8ED" : "\uE8EE"; // repeat-one shows a "1"
+        RepeatBtn.Tag = repeatMode == RepeatMode.Off ? null : "on";
+        RepeatBtn.ToolTip = repeatMode switch
+        {
+            RepeatMode.All => "Repeat all (R)",
+            RepeatMode.One => "Repeat this song (R)",
+            _ => "Repeat is off (R)"
+        };
+    }
+
+    // ---- resume: reopen where you left off ----
+    sealed class SessionState
+    {
+        public Track? Track { get; set; }
+        public long PositionMs { get; set; }
+        public List<Track> Queue { get; set; } = new();
+    }
+    static readonly string SessionPath = Path.Combine(DataFolder, "session.json");
+    Track? pendingResume;   // restored song, shown paused until you press play
+    long pendingResumeMs;
+
+    void SaveSession()
+    {
+        try
+        {
+            var track = pendingResume ?? nowPlaying;
+            long position = pendingResume != null ? pendingResumeMs : (track != null ? CurrentPositionMs() : 0);
+            File.WriteAllText(SessionPath, JsonSerializer.Serialize(new SessionState { Track = track, PositionMs = position, Queue = queuedTracks.ToList() }));
+        }
+        catch { }
+    }
+
+    void RestoreSession()
+    {
+        try
+        {
+            if (!File.Exists(SessionPath)) return;
+            var state = JsonSerializer.Deserialize<SessionState>(File.ReadAllText(SessionPath));
+            if (state == null) return;
+            if (state.Queue.Count > 0) { queuedTracks.AddRange(state.Queue); UpdateQueueButton(); }
+            if (state.Track == null) return;
+
+            var t = state.Track;
+            pendingResume = t;
+            pendingResumeMs = state.PositionMs;
+            nowPlaying = t;
+            fallbackMs = t.DurationMs;
+            media?.SetTrack(t);
+            PlayerPanel.Visibility = Visibility.Visible;
+            PlayerPanel.Opacity = 1;
+            TitleText.Text = t.Title;
+            ArtistText.Text = t.Artist;
+            ArtScale.ScaleX = ArtScale.ScaleY = 1;
+            updating = true;
+            Seek.Maximum = t.DurationMs > 0 ? t.DurationMs / 1000.0 : 1;
+            Seek.Value = Math.Min(Seek.Maximum, state.PositionMs / 1000.0);
+            Cur.Text = Fmt(TimeSpan.FromMilliseconds(state.PositionMs));
+            Dur.Text = t.DurationMs > 0 ? Fmt(TimeSpan.FromMilliseconds(t.DurationMs)) : "0:00";
+            updating = false;
+            SetPlaying(false);
+            _ = LoadPlayerArtworkAsync(t, Volatile.Read(ref playbackRequestId));
+            Status.Text = $"Paused at {Fmt(TimeSpan.FromMilliseconds(state.PositionMs))} \u2022 press play to pick up where you left off";
+        }
+        catch { pendingResume = null; }
+    }
+
+    // ---- mini player ----
+    MiniPlayerWindow? mini;
+
+    void Mini_Click(object sender, RoutedEventArgs e) => EnterMiniPlayer();
+
+    void EnterMiniPlayer()
+    {
+        if (mini != null) return;
+        if (fullscreen) { ApplyWindowBounds(false); ApplyFullscreenLayout(false); fullscreen = false; StopVideo(); FullscreenBackdrop.Visibility = Visibility.Collapsed; }
+        mini = new MiniPlayerWindow(this);
+        mini.Closed += (_, _) =>
+        {
+            mini = null;
+            Show();
+            Activate();
+        };
+        mini.Show();
+        Hide();
+    }
+
+    internal Track? MiniTrack => nowPlaying;
+    internal bool MiniIsPlaying => playing;
+    internal ImageSource? MiniCover => ArtBrush.ImageSource;
+    internal double MiniProgress => Seek.Maximum > 0 ? Seek.Value / Seek.Maximum : 0;
+    internal void MiniTogglePlay() => PlayPause_Click(this, new RoutedEventArgs());
+    internal void MiniNext() => Step(1);
+    internal void MiniPrevious() => Step(-1);
 
     async void PlayPause_Click(object s, RoutedEventArgs e)
     {
+        if (pendingResume != null)
+        {
+            // First play after reopening: continue the restored song from where it was.
+            var resumeTrack = pendingResume;
+            long at = pendingResumeMs;
+            await PlayAsync(resumeTrack, at > 3000 ? at : 0);
+            return;
+        }
         if (nowPlaying == null && List.SelectedItem is not LibraryRow { Track: not null }) return;
         if (nowPlaying == null && List.SelectedItem is LibraryRow row && row.Track != null)
         {
@@ -1351,6 +1545,13 @@ public partial class MainWindow : Window
     void Seek_ValueChanged(object s, RoutedPropertyChangedEventArgs<double> e)
     {
         if (updating) return;
+        if (pendingResume != null)
+        {
+            // Restored song not started yet: just move where it will resume from.
+            pendingResumeMs = (long)(e.NewValue * 1000);
+            Cur.Text = Fmt(TimeSpan.FromMilliseconds(pendingResumeMs));
+            return;
+        }
         if (activeSp != null)
         {
             rProgress = (int)(e.NewValue * 1000); rStamp = DateTime.UtcNow; lastPoll = DateTime.UtcNow;
