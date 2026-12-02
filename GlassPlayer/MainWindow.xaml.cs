@@ -365,7 +365,7 @@ public partial class MainWindow : Window
         // Track sizes the thumb as viewport/(range+viewport) and ignores Thumb.MinHeight, so on
         // long playlists it shrank to a sliver. Inflate the viewport just enough for a 36px
         // thumb; value-to-position mapping is unaffected.
-        double barLength = ListGlassScrollBar.ActualHeight, range = Math.Max(0, listScroll.ScrollableHeight), minThumb = 36;
+        double barLength = ListGlassScrollBar.ActualHeight, range = Math.Max(0, listScroll.ScrollableHeight), minThumb = 44;
         double viewport = Math.Max(1, listScroll.ViewportHeight);
         if (barLength > minThumb + 1) viewport = Math.Max(viewport, minThumb * range / (barLength - minThumb));
         ListGlassScrollBar.ViewportSize = viewport;
@@ -427,6 +427,8 @@ public partial class MainWindow : Window
         if (glassScrollExpanded == on) return;
         glassScrollExpanded = on;
         if (GlassThumbScale() is { } s) Anim(s, ScaleTransform.ScaleXProperty, on ? 1 : .5, on ? 160 : 260);
+        // The rail only appears while you're over the scrollbar (or dragging it).
+        Anim(ListGlassScrollRail, OpacityProperty, on ? 1 : 0, on ? 160 : 300);
     }
 
     void GlassScroll_MouseEnter(object sender, MouseEventArgs e)

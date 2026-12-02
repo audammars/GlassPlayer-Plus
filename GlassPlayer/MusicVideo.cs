@@ -101,8 +101,8 @@ static class MusicVideo
     /// <summary>
     /// Checks the actual YouTube upload: its real title must be this song with no
     /// lyric/audio/cover tags, and it must come from the artist's own channel (including their
-    /// VEVO), or from a verified channel (e.g. the label) that calls it the official video.
-    /// Very low view counts are rejected too: official videos are never obscure.
+    /// VEVO), or from a label/platform channel whose upload is titled as the (music) video and is
+    /// verified or widely watched. Very low view counts are rejected: official videos are never obscure.
     /// </summary>
     static async Task<bool> IsGenuineAsync(string id, string nTitle, string nArtist)
     {
@@ -123,8 +123,11 @@ static class MusicVideo
 
             string artistKey = nArtist.Replace(" ", "");
             bool artistsOwn = artistKey.Length > 0 && channel.Contains(artistKey) && (verified || channel.Contains("vevo"));
-            bool labelOfficial = verified && HasWord(title, "official") && HasWord(title, "video");
-            if (!artistsOwn && !labelOfficial) return false;
+            // Many official videos premiere on a label or music platform's channel (e.g. Central
+            // Cee's "Molly" on GRM Daily, titled "[Music Video]"), which YouTube may not report as
+            // verified. Accept those when the upload calls itself the video and is widely watched.
+            bool labelOrPlatform = HasWord(title, "video") && (verified || views >= 100_000);
+            if (!artistsOwn && !labelOrPlatform) return false;
             return views >= 10_000;
         }
         catch { return false; }

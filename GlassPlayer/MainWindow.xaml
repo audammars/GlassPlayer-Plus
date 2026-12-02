@@ -936,11 +936,12 @@
                         <!-- Glass scroll indicator: a 14px-wide grab zone along the right edge.
                              Hovering it reveals the bar and widens the thumb; the thumb can be
                              dragged, and clicking the rail pages up/down with a smooth glide. -->
-                        <Border x:Name="ListGlassScrollTrack" Width="14" HorizontalAlignment="Right" Margin="0,8,-2,8"
+                        <Border x:Name="ListGlassScrollTrack" Width="14" HorizontalAlignment="Right" Margin="0,10,-2,10"
                                 Background="Transparent" Opacity="0" Cursor="Arrow"
                                 MouseEnter="GlassScroll_MouseEnter" MouseLeave="GlassScroll_MouseLeave">
                             <Grid>
-                                <Border x:Name="ListGlassScrollRail" Width="8" HorizontalAlignment="Center" CornerRadius="999" Background="#18FFFFFF" IsHitTestVisible="False"/>
+                                <!-- Rail stays invisible until you hover the edge; the thumb alone shows while scrolling. -->
+                                <Border x:Name="ListGlassScrollRail" Width="10" HorizontalAlignment="Center" CornerRadius="999" Background="#14FFFFFF" BorderBrush="#0FFFFFFF" BorderThickness="1" Opacity="0" IsHitTestVisible="False"/>
                                 <ScrollBar x:Name="ListGlassScrollBar" Orientation="Vertical"
                                            Minimum="0" Maximum="0" ViewportSize="1" SmallChange="24" LargeChange="120"
                                            Background="Transparent" BorderThickness="0"
@@ -955,18 +956,26 @@
                                                         </RepeatButton>
                                                     </Track.DecreaseRepeatButton>
                                                     <Track.Thumb>
-                                                        <Thumb MinHeight="32" Cursor="Hand">
+                                                        <Thumb MinHeight="44" Cursor="Hand">
                                                             <Thumb.Template>
                                                                 <ControlTemplate TargetType="Thumb">
                                                                     <Grid Background="Transparent">
-                                                                        <Border x:Name="ThumbGlass" Width="8" HorizontalAlignment="Center" RenderTransformOrigin=".5,.5"
-                                                                                Background="#BFFFFFFF" BorderBrush="#80FFFFFF" BorderThickness="1" CornerRadius="999">
+                                                                        <!-- Soft frosted pill: ~5px at rest, widens to 10px when hovered/dragged. -->
+                                                                        <Border x:Name="ThumbGlass" Width="10" HorizontalAlignment="Center" RenderTransformOrigin=".5,.5"
+                                                                                CornerRadius="999" Margin="0,2">
+                                                                            <Border.Background>
+                                                                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                                                                    <GradientStop Color="#B3FFFFFF" Offset="0"/>
+                                                                                    <GradientStop Color="#8CFFFFFF" Offset="1"/>
+                                                                                </LinearGradientBrush>
+                                                                            </Border.Background>
+                                                                            <Border.Effect><DropShadowEffect BlurRadius="8" ShadowDepth="0" Opacity=".35"/></Border.Effect>
                                                                             <Border.RenderTransform><ScaleTransform ScaleX=".5"/></Border.RenderTransform>
                                                                         </Border>
                                                                     </Grid>
                                                                     <ControlTemplate.Triggers>
                                                                         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ThumbGlass" Property="Background" Value="#E6FFFFFF"/></Trigger>
-                                                                        <Trigger Property="IsDragging" Value="True"><Setter TargetName="ThumbGlass" Property="Background" Value="#F2FFFFFF"/></Trigger>
+                                                                        <Trigger Property="IsDragging" Value="True"><Setter TargetName="ThumbGlass" Property="Background" Value="#FFFFFFFF"/></Trigger>
                                                                     </ControlTemplate.Triggers>
                                                                 </ControlTemplate>
                                                             </Thumb.Template>
