@@ -732,7 +732,9 @@ class Spotify : IProvider
         using var doc = await GetJsonAsync("/me/tracks?limit=1");
         var root = doc.RootElement;
         string newest = root.GetProperty("items").GetArrayLength() > 0 && root.GetProperty("items")[0].TryGetProperty("added_at", out var a) ? a.GetString() ?? "" : "";
-        return $"{root.GetProperty("total").GetInt32()}|{newest}";
+        int total = root.TryGetProperty("total", out var t) ? t.GetInt32() : 0;
+        LogSpotify($"Liked Songs check: total={total}");
+        return $"{total}|{newest}";
     }
 
     public async Task<List<Track>> LikedSongsAsync()
@@ -743,10 +745,28 @@ class Spotify : IProvider
         {
             using var doc = await GetJsonAsync(next);
             foreach (var it in doc.RootElement.GetProperty("items").EnumerateArray())
-                try { if (it.TryGetProperty("track", out var t) && t.ValueKind == JsonValueKind.Object) list.Add(ToTrack(t)); } catch { }
+            {
+                // Spotify's newer responses call the song "item"; older ones "track" (same as playlists).
+                JsonElement t;
+                if (it.TryGetProperty("item", out var current) && current.ValueKind == JsonValueKind.Object) t = current;
+                else if (it.TryGetProperty("track", out var legacy) && legacy.ValueKind == JsonValueKind.Object) t = legacy;
+                else continue;
+                try { list.Add(ToTrack(t)); } catch { }
+            }
             next = NextPage(doc.RootElement);
         }
+        LogSpotify($"Liked Songs: {list.Count} songs read");
         return list;
+    }
+
+    static void LogSpotify(string message)
+    {
+        try
+        {
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GlassPlayer");
+            File.AppendAllText(Path.Combine(dir, "audio.log"), $"{DateTime.Now:HH:mm:ss} Spotify {message}\n");
+        }
+        catch { }
     }
 
     public async Task<List<ArtistInfo>> FollowedArtistsAsync()
