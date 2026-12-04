@@ -32,11 +32,15 @@ public interface IProvider
 
 /// <summary>
 /// Settings like SPOTIFY_CLIENT_ID. Looked up in order: environment variable, your personal
-/// %AppData%\GlassPlayer\config.json (survives updates and is never part of the source),
-/// then the config.json next to the app.
+/// %AppData%\GlassPlayer\config.json, the config.json next to the app, then the built-in default.
 /// </summary>
 static class Config
 {
+    // GlassPlayer+'s own Spotify app, so people just sign in with their Spotify account. A Client ID
+    // identifies the app (it's not a secret; sign-in uses PKCE). While the Spotify app is in
+    // development mode, only accounts added under User Management in its dashboard can sign in.
+    static readonly Dictionary<string, string> builtIn = new() { ["SPOTIFY_CLIENT_ID"] = "767e2eb033c2432eb73d10fe722a1959" };
+
     public static readonly string UserFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GlassPlayer", "config.json");
     static readonly Dictionary<string, string> user = Load(UserFile);
     static readonly Dictionary<string, string> app = Load(Path.Combine(AppContext.BaseDirectory, "config.json"));
@@ -52,7 +56,8 @@ static class Config
         var env = Environment.GetEnvironmentVariable(key);
         if (!string.IsNullOrWhiteSpace(env)) return env;
         if (user.TryGetValue(key, out var u) && !string.IsNullOrWhiteSpace(u)) return u;
-        return app.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v) ? v : null;
+        if (app.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v)) return v;
+        return builtIn.TryGetValue(key, out var b) && !string.IsNullOrWhiteSpace(b) ? b : null;
     }
 }
 
@@ -464,7 +469,20 @@ class Spotify : IProvider
 {
     static readonly HttpClient Http = new();
     const string Redirect = "http://127.0.0.1:5543/callback";
-    const string Scopes = "streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state playlist-read-private playlist-read-collaborative";
+    const string Scopes = "streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state playlist-read-private playlist-read-collaborative user-library-read user-follow-read";
+
+    /// <summary>Permissions this sign-in actually granted (from Spotify's token response).</summary>
+    public string GrantedScopes { get; private set; } = "";
+
+    /// <summary>
+    /// True once we know this sign-in may read Liked Songs and followed artists. Sign-ins from
+    /// older versions didn't ask for that, so they need to reconnect once.
+    /// </summary>
+    public async Task<bool> HasLibraryAccessAsync()
+    {
+        await TokenAsync();
+        return GrantedScopes.Contains("user-library-read") && GrantedScopes.Contains("user-follow-read");
+    }
     static readonly string Store = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GlassPlayer", "spotify-v3.bin");
 
     readonly string? id = Config.Get("SPOTIFY_CLIENT_ID");
@@ -508,6 +526,7 @@ class Spotify : IProvider
         var r = doc.RootElement;
         access = r.GetProperty("access_token").GetString();
         expires = DateTime.UtcNow.AddSeconds(r.GetProperty("expires_in").GetInt32() - 60);
+        if (r.TryGetProperty("scope", out var sc) && sc.ValueKind == JsonValueKind.String) GrantedScopes = sc.GetString() ?? "";
         if (r.TryGetProperty("refresh_token", out var rt))
         {
             refresh = rt.GetString();
@@ -663,6 +682,96 @@ class Spotify : IProvider
         return list;
     }
 
+
+    // ---- your library: playlists, Liked Songs, followed artists ----
+    public sealed record PlaylistInfo(string Id, string Name, string Snapshot, string? Image, int Total);
+    public sealed record ArtistInfo(string Id, string Name, string? Image);
+
+    static string? NextPage(JsonElement root)
+        => root.TryGetProperty("next", out var n) && n.ValueKind == JsonValueKind.String
+            ? n.GetString()!.Replace("https://api.spotify.com/v1", "") : null;
+
+    static string? BestImage(JsonElement e)
+        => e.TryGetProperty("images", out var imgs) && imgs.ValueKind == JsonValueKind.Array && imgs.GetArrayLength() > 0
+            ? imgs[0].GetProperty("url").GetString() : null;
+
+    async Task<JsonDocument> GetJsonAsync(string url)
+    {
+        var res = await SendAsync(HttpMethod.Get, url);
+        var body = await res.Content.ReadAsStringAsync();
+        if (!res.IsSuccessStatusCode)
+            throw new Exception($"Spotify request failed: {(int)res.StatusCode} {res.ReasonPhrase}. {body}");
+        return JsonDocument.Parse(body);
+    }
+
+    /// <summary>Every playlist in your Spotify library (made and followed), with version stamps.</summary>
+    public async Task<List<PlaylistInfo>> MyPlaylistsAsync()
+    {
+        var list = new List<PlaylistInfo>();
+        string? next = "/me/playlists?limit=50";
+        while (next != null)
+        {
+            using var doc = await GetJsonAsync(next);
+            foreach (var p in doc.RootElement.GetProperty("items").EnumerateArray())
+            {
+                if (p.ValueKind != JsonValueKind.Object) continue;
+                int total = 0;
+                foreach (var key in new[] { "items", "tracks" })
+                    if (p.TryGetProperty(key, out var t) && t.ValueKind == JsonValueKind.Object && t.TryGetProperty("total", out var tt)) total = tt.GetInt32();
+                list.Add(new PlaylistInfo(p.GetProperty("id").GetString()!, p.GetProperty("name").GetString() ?? "Playlist",
+                    p.TryGetProperty("snapshot_id", out var s) ? s.GetString() ?? "" : "", BestImage(p), total));
+            }
+            next = NextPage(doc.RootElement);
+        }
+        return list;
+    }
+
+    /// <summary>A cheap "has Liked Songs changed?" stamp: count + newest like time (1 request).</summary>
+    public async Task<string> LikedStampAsync()
+    {
+        using var doc = await GetJsonAsync("/me/tracks?limit=1");
+        var root = doc.RootElement;
+        string newest = root.GetProperty("items").GetArrayLength() > 0 && root.GetProperty("items")[0].TryGetProperty("added_at", out var a) ? a.GetString() ?? "" : "";
+        return $"{root.GetProperty("total").GetInt32()}|{newest}";
+    }
+
+    public async Task<List<Track>> LikedSongsAsync()
+    {
+        var list = new List<Track>();
+        string? next = "/me/tracks?limit=50";
+        while (next != null)
+        {
+            using var doc = await GetJsonAsync(next);
+            foreach (var it in doc.RootElement.GetProperty("items").EnumerateArray())
+                try { if (it.TryGetProperty("track", out var t) && t.ValueKind == JsonValueKind.Object) list.Add(ToTrack(t)); } catch { }
+            next = NextPage(doc.RootElement);
+        }
+        return list;
+    }
+
+    public async Task<List<ArtistInfo>> FollowedArtistsAsync()
+    {
+        var list = new List<ArtistInfo>();
+        string? next = "/me/following?type=artist&limit=50";
+        while (next != null)
+        {
+            using var doc = await GetJsonAsync(next);
+            var artists = doc.RootElement.GetProperty("artists");
+            foreach (var a in artists.GetProperty("items").EnumerateArray())
+                list.Add(new ArtistInfo(a.GetProperty("id").GetString()!, a.GetProperty("name").GetString() ?? "Artist", BestImage(a)));
+            next = NextPage(artists);
+        }
+        return list.OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+
+    public async Task<List<Track>> ArtistTopTracksAsync(string artistId)
+    {
+        using var doc = await GetJsonAsync($"/artists/{artistId}/top-tracks?market=from_token");
+        var list = new List<Track>();
+        foreach (var t in doc.RootElement.GetProperty("tracks").EnumerateArray())
+            try { list.Add(ToTrack(t)); } catch { }
+        return list;
+    }
 
     public Task<string?> ResolveAsync(Track t) => Task.FromResult<string?>(null); // played remotely, see PlayAsync
 

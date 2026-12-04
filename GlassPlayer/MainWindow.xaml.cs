@@ -27,6 +27,9 @@ public sealed class SavedPlaylist
     public string SpotifyId { get; set; } = "";
     // Spotify's version stamp from the last sync: unchanged = nothing to download.
     public string SpotifySnapshot { get; set; } = "";
+    // Brought in automatically from your Spotify library (removed again if you unfollow it there).
+    // Playlists imported from a pasted link stay false and are never removed by sync.
+    public bool SpotifyAuto { get; set; }
     // Set for playlists imported from your SoundCloud account ("likes" = your Likes).
     public string SoundCloudId { get; set; } = "";
     // Optional user-selected local image path. Empty means use the first track's art.
@@ -45,7 +48,11 @@ public sealed class LibraryRow
     public bool IsEditablePlaylist { get; set; }
     public bool IsLibraryPlaylist { get; set; }
     public bool IsQueued { get; set; }
+    public bool IsArtistsEntry { get; set; }   // the "Followed artists" row on the Spotify home
+    public string? ArtistId { get; set; }      // a followed artist (opens their top songs)
 }
+
+public sealed record FollowedArtist(string Id, string Name, string? Image);
 
 public sealed class LibraryPlaylistPreferences
 {
@@ -145,6 +152,7 @@ public partial class MainWindow : Window
 
         LoadLibrary();
         LoadPlaylists();
+        LoadFollowedArtists();
         LoadLibraryPlaylistPreferences();
         ShowPlaylists();
         UpdateQueueButton();
@@ -161,7 +169,7 @@ public partial class MainWindow : Window
             // Keep startup light: only sync metadata here. The embedded WebView2 player
             // is started lazily when the user actually plays a Spotify track.
             if (!cfg.AutoSync) return;
-            if (spotify is { SignedIn: true } && savedPlaylists.Any(p => !string.IsNullOrWhiteSpace(p.SpotifyId)) && !SpotifyCoolingDown())
+            if (spotify is { SignedIn: true } && !SpotifyCoolingDown())
                 _ = SyncPlaylistsAsync(false);
             if (scAccount is { SignedIn: true }) _ = SyncSoundCloudAsync(false);
         };
@@ -744,6 +752,8 @@ public partial class MainWindow : Window
             _ = PlayAsync(track);
             return;
         }
+        if (row.IsArtistsEntry) { ShowArtists(); return; }
+        if (row.ArtistId != null) { _ = OpenArtistAsync(row); return; }
         if (row.Playlist != null)
         {
             OpenPlaylist(row.Playlist);
@@ -1733,7 +1743,8 @@ public partial class MainWindow : Window
     {
         string service = SelectedService;
         var rows = new List<LibraryRow>();
-        foreach (var playlist in savedPlaylists)
+        // Liked Songs first, then everything else in the order Spotify/SoundCloud gave it.
+        foreach (var playlist in savedPlaylists.OrderBy(p => p.SpotifyId == "liked" ? 0 : 1))
         {
             var owner = PlaylistService(playlist);
             if (owner != null && owner != service) continue;
@@ -1741,11 +1752,23 @@ public partial class MainWindow : Window
             rows.Add(new LibraryRow
             {
                 Title = playlist.Name,
-                Artist = $"Playlist • {playlist.Tracks.Count:N0} song{(playlist.Tracks.Count == 1 ? "" : "s")}",
+                Artist = $"{(playlist.SpotifyId == "liked" ? "Liked songs" : "Playlist")} • {playlist.Tracks.Count:N0} song{(playlist.Tracks.Count == 1 ? "" : "s")}",
                 Art = GetPlaylistArtwork(playlist, first),
                 DurationText = "›",
                 Playlist = playlist,
                 IsEditablePlaylist = true
+            });
+        }
+        if (service == "Spotify" && followedArtists.Count > 0)
+        {
+            int at = rows.Count > 0 && rows[0].Playlist?.SpotifyId == "liked" ? 1 : 0; // right after Liked Songs
+            rows.Insert(at, new LibraryRow
+            {
+                Title = "Followed artists",
+                Artist = $"{followedArtists.Count:N0} artist{(followedArtists.Count == 1 ? "" : "s")}",
+                Art = followedArtists.FirstOrDefault(a => a.Image != null)?.Image,
+                DurationText = "›",
+                IsArtistsEntry = true
             });
         }
         if (library.Count > 0 && !libraryHidden)
@@ -1763,7 +1786,7 @@ public partial class MainWindow : Window
         }
         string empty = service == "SoundCloud"
             ? (scAccount is { SignedIn: true } ? "No SoundCloud playlists yet. Make or like one on SoundCloud, then Sync now in Settings." : "Connect SoundCloud in Settings to bring in your Likes and playlists.")
-            : "No Spotify playlists yet. Import a Spotify playlist link in Settings → Library & Import.";
+            : (spotify is { SignedIn: true } ? "No Spotify playlists yet. Press Sync Spotify in Settings to bring in your library." : "Connect Spotify in Settings to bring in your playlists, Liked Songs and artists.");
         ShowRows(rows, rows.Count == 0 ? empty : $"Your {service} playlists");
     }
 
@@ -1985,7 +2008,62 @@ public partial class MainWindow : Window
     void Back_Click(object s, RoutedEventArgs e)
     {
         if (showingQueue) CloseQueueView();
+        else if (artistPlaylist != null && ReferenceEquals(currentPlaylist, artistPlaylist)) ShowArtists(); // artist → artists list
         else if (!showingPlaylists) ShowPlaylists();
+    }
+
+    // ---- followed artists (Spotify) ----
+    static readonly string ArtistsPath = Path.Combine(DataFolder, "spotify-artists.json");
+    List<FollowedArtist> followedArtists = new();
+    readonly Dictionary<string, List<Track>> artistTopTracks = new(); // per session; fetched when opened
+    SavedPlaylist? artistPlaylist; // the artist page currently shown (not saved as a playlist)
+
+    void LoadFollowedArtists()
+    {
+        try { if (File.Exists(ArtistsPath)) followedArtists = JsonSerializer.Deserialize<List<FollowedArtist>>(File.ReadAllText(ArtistsPath)) ?? new(); }
+        catch { followedArtists = new(); }
+    }
+
+    void SaveFollowedArtists()
+    {
+        try { File.WriteAllText(ArtistsPath, JsonSerializer.Serialize(followedArtists)); } catch { }
+    }
+
+    void ShowArtists()
+    {
+        showingQueue = false;
+        showingPlaylists = false;
+        currentPlaylist = null;
+        artistPlaylist = null;
+        SearchBox.Text = "";
+        ToggleSearch(false);
+        BackLabel.Text = "Playlists";
+        BackBtn.Visibility = Visibility.Visible;
+        var rows = followedArtists.Select(a => new LibraryRow
+        {
+            Title = a.Name,
+            Artist = "Artist",
+            Art = a.Image,
+            DurationText = "›",
+            ArtistId = a.Id
+        }).ToList();
+        ShowRows(rows, rows.Count == 0 ? "You don't follow any artists on Spotify yet." : $"{rows.Count:N0} followed artist{(rows.Count == 1 ? "" : "s")}");
+    }
+
+    // An artist's top songs, loaded on demand (one request, then cached for the session).
+    async Task OpenArtistAsync(LibraryRow row)
+    {
+        if (spotify == null || row.ArtistId == null) return;
+        if (!artistTopTracks.TryGetValue(row.ArtistId, out var tracks))
+        {
+            Status.Text = $"Loading {row.Title}'s top songs…";
+            try { tracks = await spotify.ArtistTopTracksAsync(row.ArtistId); artistTopTracks[row.ArtistId] = tracks; }
+            catch (Exception ex) { Status.Text = ex.Message; return; }
+        }
+        artistPlaylist = new SavedPlaylist { Name = row.Title, Tracks = tracks };
+        OpenPlaylist(artistPlaylist);
+        BackLabel.Text = "Artists";
+        Status.Text = $"{row.Title} • top songs";
     }
 
     void MyLibrary_Click(object s, RoutedEventArgs e) => ShowPlaylists();
@@ -2717,34 +2795,81 @@ public partial class MainWindow : Window
             return;
         }
 
-        var linked = savedPlaylists.Where(p => !string.IsNullOrWhiteSpace(p.SpotifyId)).ToList();
-        if (linked.Count == 0)
-        {
-            SetSyncMessage("No Spotify playlists linked yet. Use Settings → Library & Import to import a Spotify playlist link first.");
-            return;
-        }
-
         SettingsSyncBtn.IsEnabled = false;
-        SettingsSyncStatus.Text = $"Syncing {linked.Count} Spotify playlist{(linked.Count == 1 ? "" : "s")}…";
+        SettingsSyncStatus.Text = "Syncing your Spotify library…";
         if (showStatus) Status.Text = SettingsSyncStatus.Text;
-        int added = 0;
-        int synced = 0;
-        int unchanged = 0;
+        int added = 0, synced = 0, unchanged = 0, skipped = 0, newPlaylists = 0;
+        bool libraryAccess = false;
         try
         {
+            var knownSnapshots = new Dictionary<string, string>();
+            libraryAccess = await spotify.HasLibraryAccessAsync();
+            if (libraryAccess)
+            {
+                // 1) Every playlist in your Spotify library. The list includes each playlist's
+                //    version stamp, so no extra "has it changed?" request is needed.
+                var mine = await spotify.MyPlaylistsAsync();
+                var mineIds = new HashSet<string>(mine.Select(p => p.Id));
+                foreach (var info in mine)
+                {
+                    knownSnapshots[info.Id] = info.Snapshot;
+                    if (savedPlaylists.Any(p => p.SpotifyId == info.Id)) continue;
+                    savedPlaylists.Add(new SavedPlaylist { SpotifyId = info.Id, Name = info.Name, SpotifyAuto = true });
+                    newPlaylists++;
+                }
+                // Unfollowed on Spotify: drop the automatic copy (link imports are never removed).
+                savedPlaylists.RemoveAll(p => p.SpotifyAuto && p.SpotifyId != "liked" && !mineIds.Contains(p.SpotifyId));
+
+                // 2) Liked Songs: one cheap check, full download only when it changed.
+                var stamp = await spotify.LikedStampAsync();
+                var liked = savedPlaylists.FirstOrDefault(p => p.SpotifyId == "liked");
+                if (liked == null)
+                {
+                    liked = new SavedPlaylist { SpotifyId = "liked", Name = "Liked Songs", SpotifyAuto = true };
+                    savedPlaylists.Add(liked);
+                }
+                if (stamp != liked.SpotifySnapshot || liked.Tracks.Count == 0)
+                {
+                    SettingsSyncStatus.Text = "Syncing Liked Songs…";
+                    var songs = await spotify.LikedSongsAsync();
+                    var old = new HashSet<string>(liked.Tracks.Select(TrackKey), StringComparer.OrdinalIgnoreCase);
+                    added += songs.Count(t => !old.Contains(TrackKey(t)));
+                    liked.Tracks = songs;
+                    liked.SpotifySnapshot = stamp;
+                    synced++;
+                }
+                else unchanged++;
+
+                // 3) Followed artists (their top songs load when you open one).
+                SettingsSyncStatus.Text = "Syncing followed artists…";
+                followedArtists = (await spotify.FollowedArtistsAsync()).Select(a => new FollowedArtist(a.Id, a.Name, a.Image)).ToList();
+                SaveFollowedArtists();
+            }
+
+            // 4) Download only the playlists whose version stamp changed since last time.
+            var linked = savedPlaylists.Where(p => !string.IsNullOrWhiteSpace(p.SpotifyId) && p.SpotifyId != "liked").ToList();
+            int index = 0;
             foreach (var playlist in linked)
             {
-                SettingsSyncStatus.Text = $"Checking {playlist.Name}… ({synced + unchanged + 1}/{linked.Count})";
-                // One cheap request first: if Spotify's version stamp hasn't changed since the
-                // last sync, there's nothing to download (saves ~30 requests for a big playlist).
-                var snapshot = await spotify.PlaylistSnapshotAsync(playlist.SpotifyId);
+                index++;
+                SettingsSyncStatus.Text = $"Checking {playlist.Name}… ({index}/{linked.Count})";
+                var snapshot = knownSnapshots.TryGetValue(playlist.SpotifyId, out var known) ? known : await spotify.PlaylistSnapshotAsync(playlist.SpotifyId);
                 if (snapshot != null && snapshot == playlist.SpotifySnapshot && playlist.Tracks.Count > 0)
                 {
                     unchanged++;
                     continue;
                 }
-                SettingsSyncStatus.Text = $"Syncing {playlist.Name}… ({synced + unchanged + 1}/{linked.Count})";
-                var latest = await spotify.PlaylistAsync(playlist.SpotifyId);
+                SettingsSyncStatus.Text = $"Syncing {playlist.Name}… ({index}/{linked.Count})";
+                List<Track> latest;
+                try { latest = await spotify.PlaylistAsync(playlist.SpotifyId); }
+                catch (SpotifyRateLimitedException) { throw; }
+                catch
+                {
+                    // Some playlists (e.g. Spotify-made mixes) can't be read by apps; skip them.
+                    skipped++;
+                    if (playlist.SpotifyAuto && playlist.Tracks.Count == 0) savedPlaylists.Remove(playlist);
+                    continue;
+                }
                 var oldKeys = new HashSet<string>(playlist.Tracks.Select(TrackKey), StringComparer.OrdinalIgnoreCase);
                 added += latest.Count(t => !oldKeys.Contains(TrackKey(t)));
                 playlist.Tracks = latest;
@@ -2753,10 +2878,16 @@ public partial class MainWindow : Window
                 synced++;
             }
             SavePlaylists();
-            if (synced > 0) RefreshViewAfterSync();
-            SetSyncMessage(synced == 0
-                ? $"Spotify is up to date • {unchanged} playlist{(unchanged == 1 ? "" : "s")} checked, no changes."
-                : $"Spotify synced • {synced} playlist{(synced == 1 ? "" : "s")} updated, {added:N0} new track{(added == 1 ? "" : "s")}" + (unchanged > 0 ? $", {unchanged} unchanged." : "."));
+            RefreshViewAfterSync();
+            string message = synced == 0
+                ? $"Spotify is up to date • {unchanged} checked, no changes"
+                : $"Spotify synced • {synced} updated, {added:N0} new song{(added == 1 ? "" : "s")}" + (unchanged > 0 ? $", {unchanged} unchanged" : "");
+            if (newPlaylists > 0) message += $" • {newPlaylists} new playlist{(newPlaylists == 1 ? "" : "s")}";
+            if (libraryAccess && followedArtists.Count > 0) message += $" • {followedArtists.Count} artists";
+            if (skipped > 0) message += $" • {skipped} couldn't be read";
+            message += ".";
+            if (!libraryAccess) message += " Reconnect Spotify (Settings → Accounts) to also bring in all your playlists, Liked Songs and artists.";
+            SetSyncMessage(message);
         }
         catch (SpotifyRateLimitedException ex)
         {
@@ -2769,8 +2900,14 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             var detail = ex.Message;
+            if (detail.Contains("not be registered", StringComparison.OrdinalIgnoreCase))
+            {
+                // Spotify development mode: only accounts added in the app's dashboard may use it.
+                SetSyncMessage("This Spotify account isn't on GlassPlayer+'s allowed list yet. Ask the app's owner to add your Spotify email under User Management in the Spotify developer dashboard.");
+                return;
+            }
             if (detail.Contains("403", StringComparison.OrdinalIgnoreCase) || detail.Contains("scope", StringComparison.OrdinalIgnoreCase) || detail.Contains("Forbidden", StringComparison.OrdinalIgnoreCase))
-                detail += " Reconnect Spotify in Settings to grant playlist-read access, then try again.";
+                detail += " Reconnect Spotify in Settings → Accounts, then try again.";
             SetSyncMessage("Sync failed: " + detail);
         }
         finally { SettingsSyncBtn.IsEnabled = true; }
@@ -3159,6 +3296,13 @@ public partial class MainWindow : Window
             };
             SpotifyDetail.Text = pr.Country != null ? $"{plan} ({pr.Country})" : plan;
             SetAvatar(pr.Image, pr.Name.Length > 0 ? pr.Name[..1].ToUpper() : "S");
+            // Signed in before Liked Songs / artists were supported: offer a one-time reconnect.
+            spotifyNeedsReconnect = !await spotify.HasLibraryAccessAsync();
+            if (spotifyNeedsReconnect)
+            {
+                SpotifyDetail.Text += " • Reconnect once to bring in Liked Songs and artists";
+                SpotifyAction.Content = "Reconnect";
+            }
         }
         catch (Exception ex) { SpotifyName.Text = "Connected"; SpotifyDetail.Text = ex.Message; }
     }
@@ -3203,9 +3347,25 @@ public partial class MainWindow : Window
         catch (Exception ex) { ScName.Text = "Connected"; ScDetail.Text = "Couldn't load your profile: " + ex.Message; }
     }
 
+    bool spotifyNeedsReconnect;
+
     async void SpotifyAction_Click(object s, RoutedEventArgs e)
     {
         if (spotify == null) return;
+        if (spotify.SignedIn && spotifyNeedsReconnect)
+        {
+            // Sign in again so Spotify asks for the new permissions, then pull in the library.
+            if (activeSp != null) { await Safe(spotify.PauseAsync); activeSp = null; SetPlaying(false); }
+            spotify.SignOut();
+            SpotifyAction.IsEnabled = false;
+            SpotifyDetail.Text = "Approve GlassPlayer+ in your browser…";
+            try { await spotify.ConnectAsync(); }
+            catch (Exception ex) { SpotifyDetail.Text = ex.Message; SpotifyAction.IsEnabled = true; return; }
+            SpotifyAction.IsEnabled = true;
+            await RefreshAccountsAsync();
+            await SyncPlaylistsAsync();
+            return;
+        }
         if (spotify.SignedIn)
         {
             if (activeSp != null) { await Safe(spotify.PauseAsync); activeSp = null; SetPlaying(false); }
@@ -3214,11 +3374,12 @@ public partial class MainWindow : Window
             return;
         }
         SpotifyAction.IsEnabled = false;
-        SpotifyDetail.Text = "Approve Glass in your browser…";
+        SpotifyDetail.Text = "Approve GlassPlayer+ in your browser…";
         try { await spotify.ConnectAsync(); }
         catch (Exception ex) { SpotifyDetail.Text = ex.Message; SpotifyAction.IsEnabled = true; return; }
         SpotifyAction.IsEnabled = true;
         await RefreshAccountsAsync();
+        await SyncPlaylistsAsync(); // bring in playlists, Liked Songs and artists straight away
     }
 
     void Setting_Click(object s, RoutedEventArgs e)

@@ -10,7 +10,7 @@ A music player for Windows with a frosted-glass look. Play Spotify, SoundCloud, 
 
 ## Features
 
-- **Spotify**: sign in with Premium and play inside GlassPlayer (no Spotify app needed); your playlists sync automatically
+- **Spotify**: just sign in; all your playlists, Liked Songs and followed artists come in automatically, and Premium plays inside the app (no Spotify app needed)
 - **SoundCloud**: search and stream instantly, or sign in to bring in your Likes and playlists
 - **YouTube Music** search, and **local music files**
 - **Synced lyrics**: Spotify-style lyrics that follow the song; click a line to jump to it
@@ -41,15 +41,19 @@ Get the latest version from the [Releases](../../releases) page: download the zi
 
 GlassPlayer needs the free [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) (x64). Windows will offer to install it the first time if it's missing.
 
-## Spotify setup
+## Spotify
 
-Spotify playback needs a **Spotify Premium** account and your own free Spotify Client ID:
+Open **Settings → Accounts → Connect** and log in with your Spotify account. That's it: GlassPlayer+ brings in **all your playlists**, your **Liked Songs** and the **artists you follow**, and keeps them in sync. Playing Spotify songs needs **Spotify Premium**.
+
+GlassPlayer+'s Spotify connection is in Spotify's developer mode, which only lets accounts the app's owner has added sign in (up to 25). If sign-in says your account isn't allowed yet, ask [audammars](https://github.com/audammars) to add the email of your Spotify account.
+
+<details>
+<summary>Use your own Spotify app instead (optional)</summary>
 
 1. Go to the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), log in and create an app.
 2. Add this Redirect URI to the app: `http://127.0.0.1:5543/callback`
-3. Tick **Web API** and **Web Playback SDK**, then save.
-4. Copy the app's **Client ID**.
-5. Create the file `%AppData%\GlassPlayer\config.json` (paste that path into File Explorer's address bar to open the folder) with:
+3. Tick **Web API** and **Web Playback SDK**, then save, and copy the app's **Client ID**.
+4. Create `%AppData%\GlassPlayer\config.json` (paste that path into File Explorer's address bar) with:
 
    ```json
    {
@@ -57,9 +61,9 @@ Spotify playback needs a **Spotify Premium** account and your own free Spotify C
    }
    ```
 
-6. Restart GlassPlayer and connect Spotify in **Settings**.
+5. Restart GlassPlayer+ and connect Spotify in **Settings**. Add your own Spotify account under **User Management** in the dashboard.
 
-New Spotify apps start in development mode, which only allows accounts you add under **User Management** in the dashboard. Add your own Spotify account there.
+</details>
 
 ## SoundCloud
 
