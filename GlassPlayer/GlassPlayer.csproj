@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>GlassPlayer</RootNamespace>
-    <Version>1.2.1</Version>
+    <Version>1.3.0</Version>
     <!-- The app is x64-only: don't ship VLC's 32-bit and ARM copies (~190 MB). -->
     <VlcWindowsX86Enabled>false</VlcWindowsX86Enabled>
     <VlcWindowsArm64Enabled>false</VlcWindowsArm64Enabled>
@@ -19,5 +19,7 @@
     <PackageReference Include="LibVLCSharp" Version="3.*" />
     <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.*" />
     <None Update="config.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Lets the automated test program reach the app's internal classes. -->
+    <InternalsVisibleTo Include="GlassTests" />
   </ItemGroup>
 </Project>

@@ -164,6 +164,7 @@ public partial class MainWindow : Window
         spotify = (Spotify)providers["Spotify"];
         spotify.Web = new WebPlayer(Web, spotify);
         scAccount = new SoundCloudAccount((SoundCloud)providers["SoundCloud"]);
+        preloader = new Preloader(providers);
         Loaded += (_, _) =>
         {
             // Keep startup light: only sync metadata here. The embedded WebView2 player
@@ -184,6 +185,7 @@ public partial class MainWindow : Window
         AutoHideToggle.IsChecked = cfg.FullscreenAutoHide;
         MusicVideo.MaxHeight = cfg.VideoQuality >= 720 ? 720 : 480;
         (MusicVideo.MaxHeight >= 720 ? Quality720 : Quality480).IsChecked = true;
+        (cfg.CrossfadeSeconds switch { >= 12 => Crossfade12, >= 9 => Crossfade9, >= 6 => Crossfade6, >= 3 => Crossfade3, _ => Crossfade0 }).IsChecked = true;
         settingsScroller = new SmoothScroller(SettingsScroll);
         var version = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
         AboutVersion.Text = SettingsVersion.Text = $"GlassPlayer+ v{version?.ToString(3)}";
@@ -228,10 +230,12 @@ public partial class MainWindow : Window
             Cur.Text = Fmt(TimeSpan.FromMilliseconds(pos));
             Dur.Text = Fmt(TimeSpan.FromMilliseconds(len));
             updating = false;
+            MaybeStartCrossfade(pos, len);
         };
         timer.Start();
 
         PreviewKeyDown += MainWindow_PreviewKeyDown;
+        WarmUpServices(); // yt-dlp, SoundCloud and your Spotify plan ready before the first song
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -921,7 +925,7 @@ public partial class MainWindow : Window
     }
 
     // ---- playback ----
-    async Task PlayAsync(Track t, long startAtMs = 0)
+    async Task PlayAsync(Track t, long startAtMs = 0, bool crossfade = false)
     {
         // Each click gets a generation number. Rapid skips invalidate any older
         // resolver/play request, and the semaphore prevents providers from starting
@@ -969,9 +973,10 @@ public partial class MainWindow : Window
         {
             if (requestId != Volatile.Read(ref playbackRequestId)) return;
 
-            // Stop the previous source before resolving the new one so the UI and
-            // audible track don't drift apart while a provider takes its time.
-            engine?.Stop();
+            // Let the previous song go before resolving the new one so the UI and audible
+            // track don't drift apart: a crossfade lets it fade out over the chosen time,
+            // a manual skip gets a short fade instead of a hard cut.
+            engine?.Release(crossfade ? CrossfadeMs : SkipFadeMs);
             if (activeSp != null)
             {
                 var oldSp = activeSp;
@@ -990,7 +995,7 @@ public partial class MainWindow : Window
                 if (await sp.CheckPremiumAsync() == false)
                 {
                     if (requestId != Volatile.Read(ref playbackRequestId)) return;
-                    await PlayAlternativeAsync(t, requestId, "Spotify needs Premium to play songs.", freePlan: true);
+                    await PlayAlternativeAsync(t, requestId, "Spotify needs Premium to play songs.", freePlan: true, crossfade: crossfade, startAtMs: startAtMs);
                     return;
                 }
                 if (requestId != Volatile.Read(ref playbackRequestId)) return;
@@ -1000,7 +1005,7 @@ public partial class MainWindow : Window
 
                 if (spotifyRefused.Contains(t.Id))
                 {
-                    await PlayAlternativeAsync(t, requestId, "Spotify can't play this song here.");
+                    await PlayAlternativeAsync(t, requestId, "Spotify can't play this song here.", crossfade: crossfade, startAtMs: startAtMs);
                     return;
                 }
                 string device;
@@ -1008,7 +1013,7 @@ public partial class MainWindow : Window
                 catch (SpotifyPremiumRequiredException)
                 {
                     if (requestId != Volatile.Read(ref playbackRequestId)) return;
-                    await PlayAlternativeAsync(t, requestId, "Spotify needs Premium to play songs.", freePlan: true);
+                    await PlayAlternativeAsync(t, requestId, "Spotify needs Premium to play songs.", freePlan: true, startAtMs: startAtMs);
                     return;
                 }
                 catch (SpotifyTrackUnavailableException unavailable)
@@ -1017,7 +1022,7 @@ public partial class MainWindow : Window
                     // from SoundCloud / YouTube Music instead of failing.
                     spotifyRefused.Add(t.Id);
                     if (requestId != Volatile.Read(ref playbackRequestId)) return;
-                    await PlayAlternativeAsync(t, requestId, unavailable.Message);
+                    await PlayAlternativeAsync(t, requestId, unavailable.Message, startAtMs: startAtMs);
                     return;
                 }
                 if (requestId != Volatile.Read(ref playbackRequestId))
@@ -1042,20 +1047,23 @@ public partial class MainWindow : Window
             }
             else
             {
-                Status.Text = "Loading…";
-                var url = await providers[t.Source].ResolveAsync(t);
+                var ready = preloader.GetAsync(t, false);
+                if (!ready.IsCompleted) Status.Text = "Loading…";
+                var song = await ready;
                 if (requestId != Volatile.Read(ref playbackRequestId)) return;
-                if (url == null)
+                if (song == null)
                 {
                     Status.Text = "This track can't be streamed.";
                     SetPlaying(false);
                     return;
                 }
-                engine!.Open(url);
+                engine!.Open(song.Url, crossfade ? CrossfadeMs : 0);
+                Preloader.KeepForReplay(song);
                 playStart = DateTime.UtcNow;
                 SetPlaying(true);
                 Status.Text = "";
                 if (startAtMs > 0) _ = SeekEngineWhenReadyAsync(startAtMs, requestId);
+                PrepareUpcoming();
             }
         }
         catch (Exception ex)
@@ -1071,44 +1079,124 @@ public partial class MainWindow : Window
 
     readonly HashSet<string> spotifyRefused = new(); // tracks Spotify refused this session
 
-    async Task PlayAlternativeAsync(Track t, int requestId, string why, bool freePlan = false)
+    async Task PlayAlternativeAsync(Track t, int requestId, string why, bool freePlan = false, bool crossfade = false, long startAtMs = 0)
     {
-        Status.Text = freePlan ? "Finding this song on SoundCloud / YouTube…"
-                               : "Spotify can't play this one here. Finding it on SoundCloud / YouTube…";
-        var alt = await Alternatives.FindAsync(t, providers);
+        var ready = preloader.GetAsync(t, true);
+        if (!ready.IsCompleted)
+            Status.Text = freePlan ? "Finding this song on SoundCloud / YouTube…"
+                                   : "Spotify can't play this one here. Finding it on SoundCloud / YouTube…";
+        ReadySong? song = null;
+        try { song = await ready; } catch { }
         if (requestId != Volatile.Read(ref playbackRequestId)) return;
-        if (alt == null)
+        if (song == null)
         {
             Status.Text = why + " It wasn't found on SoundCloud or YouTube either.";
             SetPlaying(false);
             return;
         }
-        string? url = null;
-        try { url = await providers[alt.Source].ResolveAsync(alt); } catch { }
-        if (url == null && requestId == Volatile.Read(ref playbackRequestId))
-        {
-            // That copy can't be streamed (some SoundCloud uploads are DRM-protected):
-            // try the best match from the other source.
-            var other = await Alternatives.FindAsync(t, providers, skipSource: alt.Source);
-            if (other != null)
-            {
-                try { url = await providers[other.Source].ResolveAsync(other); } catch { }
-                if (url != null) alt = other;
-            }
-        }
-        if (requestId != Volatile.Read(ref playbackRequestId)) return;
-        if (url == null)
-        {
-            Status.Text = why + " The copy found elsewhere couldn't be streamed.";
-            SetPlaying(false);
-            return;
-        }
-        if (alt.DurationMs > 0) fallbackMs = alt.DurationMs;
-        engine!.Open(url);
+        if (song.Played.DurationMs > 0) fallbackMs = song.Played.DurationMs;
+        engine!.Open(song.Url, crossfade ? CrossfadeMs : 0);
+        Preloader.KeepForReplay(song);
         playStart = DateTime.UtcNow;
         SetPlaying(true);
-        Status.Text = freePlan ? $"Playing from {alt.Source} (Spotify free plan)"
-                               : $"Playing from {alt.Source} (not playable on Spotify here)";
+        if (startAtMs > 0) _ = SeekEngineWhenReadyAsync(startAtMs, requestId);
+        Status.Text = freePlan ? $"Playing from {song.Played.Source} (Spotify free plan)"
+                               : $"Playing from {song.Played.Source} (not playable on Spotify here)";
+        PrepareUpcoming();
+    }
+
+    // ---- getting songs ready ahead of time ----
+    Preloader preloader = null!;
+    const int SkipFadeMs = 160;
+    int CrossfadeMs => Math.Clamp(cfg.CrossfadeSeconds, 0, 12) * 1000;
+
+    /// <summary>True when this Spotify song will be played from SoundCloud / YouTube Music.</summary>
+    bool PlaysElsewhere(Track t) => t.Source == "Spotify" && (spotify?.Premium == false || spotifyRefused.Contains(t.Id));
+
+    /// <summary>Starts looking up a song so pressing play on it is instant.</summary>
+    void Warm(Track? t, bool keep)
+    {
+        if (t == null || t.Source == "Local") return;
+        if (t.Source == "Spotify" && !PlaysElsewhere(t)) return; // Spotify itself starts fast
+        var task = preloader.GetAsync(t, t.Source == "Spotify");
+        if (keep)
+            _ = task.ContinueWith(x =>
+            {
+                if (x.Status == TaskStatus.RanToCompletion && x.Result is { } song) Preloader.KeepForReplay(song);
+            }, TaskScheduler.Default);
+    }
+
+    /// <summary>Readies the next songs (queue, shuffle pick or playlist order), downloaded in full.</summary>
+    void PrepareUpcoming()
+    {
+        try { foreach (var t in Upcoming().Take(2)) Warm(t, keep: true); } catch { }
+    }
+
+    // The shuffle pick for Next is made ahead of time so it can be prepared too.
+    string? preparedShuffleKey;
+
+    IEnumerable<Track> Upcoming()
+    {
+        var list = new List<Track>();
+        list.AddRange(queuedTracks.Take(2));
+        if (list.Count >= 2) return list;
+        var rows = (showingQueue
+                ? (queueReturnPlaylist?.Tracks ?? library).Select(ToRow)
+                : List.Items.Cast<object>().OfType<LibraryRow>())
+            .Where(row => row.Track != null).ToList();
+        if (rows.Count == 0) return list;
+        int current = nowPlaying == null ? -1 : rows.FindIndex(r => TrackKey(r.Track!) == TrackKey(nowPlaying));
+        if (shuffleEnabled && rows.Count > 1)
+        {
+            if (shuffleForwardHistory.Count > 0) list.Add(shuffleForwardHistory[^1]);
+            else
+            {
+                var pick = rows.FirstOrDefault(r => TrackKey(r.Track!) == preparedShuffleKey);
+                if (pick == null || (nowPlaying != null && TrackKey(pick.Track!) == TrackKey(nowPlaying)))
+                {
+                    pick = rows[PickShuffleTarget(rows, current)];
+                    preparedShuffleKey = TrackKey(pick.Track!);
+                }
+                list.Add(pick.Track!);
+            }
+        }
+        else if (rows.Count > 1)
+        {
+            list.Add(rows[(current + 1) % rows.Count].Track!);
+            if (list.Count < 2) list.Add(rows[(current + 2 + rows.Count) % rows.Count].Track!);
+        }
+        return list;
+    }
+
+    // Hovering a song for a moment gets it ready, so clicking it starts instantly.
+    readonly DispatcherTimer hoverWarmTimer = new() { Interval = TimeSpan.FromMilliseconds(220) };
+    Track? hoverTrack;
+
+    void List_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        var row = (e.OriginalSource as FrameworkElement)?.DataContext as LibraryRow;
+        var t = row?.Track;
+        if (ReferenceEquals(t, hoverTrack)) return;
+        hoverTrack = t;
+        hoverWarmTimer.Stop();
+        if (t != null) hoverWarmTimer.Start();
+    }
+
+    void WarmUpServices()
+    {
+        hoverWarmTimer.Tick += (_, _) => { hoverWarmTimer.Stop(); Warm(hoverTrack, keep: false); };
+        _ = Task.Run(async () =>
+        {
+            try { await Dlp.EnsureAsync(); } catch { }               // first YouTube song: no install wait
+            try { await ((SoundCloud)providers["SoundCloud"]).ClientIdAsync(); } catch { }
+        });
+        if (spotify is { SignedIn: true })
+            _ = Dispatcher.InvokeAsync(async () =>
+            {
+                try { await spotify.CheckPremiumAsync(); } catch { }  // free plan known before the first play
+                Warm(pendingResume, keep: true);
+            });
+        else Warm(pendingResume, keep: true);
     }
 
     void SetPlaying(bool on)
@@ -1134,7 +1222,7 @@ public partial class MainWindow : Window
     RepeatMode repeatMode;
     MediaSession? media;
 
-    void OnTrackFinished()
+    void OnTrackFinished(bool crossfade = false)
     {
         if (repeatMode == RepeatMode.One && nowPlaying != null) { _ = PlayAsync(nowPlaying); return; }
         if (!cfg.Autoplay) { SetPlaying(false); return; }
@@ -1144,7 +1232,28 @@ public partial class MainWindow : Window
             Status.Text = "End of the playlist. Turn on repeat to loop it.";
             return;
         }
-        Step(1); // wraps around to the first song when repeat is on
+        Step(1, crossfade); // wraps around to the first song when repeat is on
+    }
+
+    /// <summary>
+    /// Crossfade: a few seconds before a song ends, the next one starts and the two blend.
+    /// Only between songs the built-in player plays (Spotify Premium plays inside Spotify).
+    /// </summary>
+    DateTime lastCrossfadeAt;
+
+    void MaybeStartCrossfade(long pos, long len)
+    {
+        int ms = CrossfadeMs;
+        if (ms <= 0 || advanced || !playing || engine is not { CanCrossfade: true }) return;
+        if (len < ms * 3L || pos < 1000 || pos < len - ms) return; // too short to blend, or not there yet
+        if (repeatMode == RepeatMode.One || !cfg.Autoplay) return;
+        if (repeatMode == RepeatMode.Off && queuedTracks.Count == 0 && !shuffleEnabled && IsLastInList()) return;
+        if ((DateTime.UtcNow - lastCrossfadeAt).TotalMilliseconds < ms) return; // one blend at a time
+        var next = Upcoming().FirstOrDefault();
+        if (next == null || (next.Source == "Spotify" && !PlaysElsewhere(next))) return;
+        lastCrossfadeAt = DateTime.UtcNow;
+        advanced = true;
+        OnTrackFinished(crossfade: true);
     }
 
     bool IsLastInList()
@@ -1295,7 +1404,7 @@ public partial class MainWindow : Window
         else engine?.SetPaused(!resume);
     }
 
-    void Step(int d)
+    void Step(int d, bool crossfade = false)
     {
         // Queued songs take priority on Next, before playlist order or shuffle picks.
         if (d > 0 && queuedTracks.Count > 0)
@@ -1308,7 +1417,7 @@ public partial class MainWindow : Window
             var nextQueued = queuedTracks[0];
             queuedTracks.RemoveAt(0);
                 if (showingQueue) RefreshQueueView();
-            _ = PlayAsync(nextQueued);
+            _ = PlayAsync(nextQueued, crossfade: crossfade);
             return;
         }
         // Navigate playable tracks only. Playlist rows and empty search states must never
@@ -1358,7 +1467,7 @@ public partial class MainWindow : Window
                 target = rows.FindIndex(row => TrackKey(row.Track!) == TrackKey(forwardTrack));
                 if (target < 0)
                 {
-                    _ = PlayAsync(forwardTrack);
+                    _ = PlayAsync(forwardTrack, crossfade: crossfade);
                     return;
                 }
             }
@@ -1368,7 +1477,10 @@ public partial class MainWindow : Window
                     shuffleBackHistory.Add(nowPlaying);
                 shuffleForwardHistory.Clear();
 
-                target = PickShuffleTarget(rows, current);
+                // Use the pick that was made (and prepared) ahead of time, if still valid.
+                int prepared = preparedShuffleKey == null ? -1 : rows.FindIndex(row => TrackKey(row.Track!) == preparedShuffleKey);
+                target = prepared >= 0 && prepared != current ? prepared : PickShuffleTarget(rows, current);
+                preparedShuffleKey = null;
             }
             else
             {
@@ -1394,7 +1506,7 @@ public partial class MainWindow : Window
         try { List.SelectedItem = targetRow; }
         finally { navigatingTracks = false; }
         List.ScrollIntoView(targetRow);
-        _ = PlayAsync(targetRow.Track!);
+        _ = PlayAsync(targetRow.Track!, crossfade: crossfade);
     }
     int PickShuffleTarget(List<LibraryRow> rows, int current)
     {
@@ -1443,6 +1555,7 @@ public partial class MainWindow : Window
         if (showingQueue) RefreshQueueView();
         Status.Text = $"Added to queue • {queuedTracks.Count} song{(queuedTracks.Count == 1 ? "" : "s")} up next";
         ShowQueueToast(playNext ? "Added to play next" : "Added to queue");
+        PrepareUpcoming(); // the queued song starts instantly when its turn comes
     }
 
     void ShowQueueToast(string message)
@@ -3214,6 +3327,12 @@ public partial class MainWindow : Window
         if (cfg.VideoQuality != height) { cfg.VideoQuality = height; cfg.Save(); }
     }
 
+    void Crossfade_Checked(object sender, RoutedEventArgs e)
+    {
+        if (sender is not RadioButton { Tag: string tag } || !int.TryParse(tag, out int seconds)) return;
+        if (cfg.CrossfadeSeconds != seconds) { cfg.CrossfadeSeconds = seconds; cfg.Save(); }
+    }
+
     async Task RefreshCacheSizeAsync()
     {
         CacheSizeText.Text = "Calculating…";
@@ -3442,4 +3561,13 @@ public partial class MainWindow : Window
     void Close_Click(object s, RoutedEventArgs e) => Close();
     void Min_Click(object s, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     void Max_Click(object s, RoutedEventArgs e) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+
+    protected override void OnStateChanged(EventArgs e)
+    {
+        base.OnStateChanged(e);
+        // Maximize turns into Restore (two overlapping squares) while maximized.
+        bool max = WindowState == WindowState.Maximized;
+        MaxBtn.Content = max ? "" : "";
+        MaxBtn.ToolTip = max ? "Restore" : "Maximize";
+    }
 }

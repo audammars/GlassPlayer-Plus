@@ -18,6 +18,7 @@ class AppSettings
     public bool FullscreenVideos { get; set; } = true;  // official music videos behind full screen
     public bool FullscreenAutoHide { get; set; } = true; // fade controls/cursor when idle in full screen
     public int VideoQuality { get; set; } = 720;        // 480 or 720
+    public int CrossfadeSeconds { get; set; }           // 0 = off; 3 / 6 / 9 / 12
     public DateTime SpotifyCooldownUntilUtc { get; set; } // set when Spotify rate-limits playlist sync
 
     static readonly string File_ = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GlassPlayer", "settings.json");

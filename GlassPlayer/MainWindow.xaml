@@ -229,11 +229,76 @@
             </Setter>
         </Style>
 
-        <Style x:Key="Light" TargetType="Button">
+        <!-- Window buttons: thin monochrome icons in a glass pill. A soft highlight on hover;
+             Close turns red. Tag="close" marks the close button. -->
+        <Style x:Key="WindowCtl" TargetType="Button">
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets"/>
+            <Setter Property="FontSize" Value="9"/>
+            <Setter Property="Width" Value="30"/>
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Ellipse Width="13" Height="13" Fill="{TemplateBinding Background}" Margin="0,0,8,0"/>
+                        <Grid Background="Transparent">
+                            <Border x:Name="hover" CornerRadius="12" Background="White" Opacity="0"/>
+                            <Border x:Name="danger" CornerRadius="12" Background="#E5484D" Opacity="0"/>
+                            <ContentPresenter x:Name="glyph" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity=".62"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsMouseOver" Value="True"/>
+                                    <Condition Property="Tag" Value="{x:Null}"/>
+                                </MultiTrigger.Conditions>
+                                <MultiTrigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="hover" Storyboard.TargetProperty="Opacity" To=".14" Duration="0:0:0.12"/>
+                                            <DoubleAnimation Storyboard.TargetName="glyph" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.12"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </MultiTrigger.EnterActions>
+                                <MultiTrigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="hover" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.22"/>
+                                            <DoubleAnimation Storyboard.TargetName="glyph" Storyboard.TargetProperty="Opacity" To=".62" Duration="0:0:0.22"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </MultiTrigger.ExitActions>
+                            </MultiTrigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsMouseOver" Value="True"/>
+                                    <Condition Property="Tag" Value="close"/>
+                                </MultiTrigger.Conditions>
+                                <MultiTrigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="danger" Storyboard.TargetProperty="Opacity" To=".92" Duration="0:0:0.12"/>
+                                            <DoubleAnimation Storyboard.TargetName="glyph" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.12"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </MultiTrigger.EnterActions>
+                                <MultiTrigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="danger" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.22"/>
+                                            <DoubleAnimation Storyboard.TargetName="glyph" Storyboard.TargetProperty="Opacity" To=".62" Duration="0:0:0.22"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </MultiTrigger.ExitActions>
+                            </MultiTrigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="glyph" Property="RenderTransformOrigin" Value=".5,.5"/>
+                                <Setter TargetName="glyph" Property="RenderTransform">
+                                    <Setter.Value><ScaleTransform ScaleX=".86" ScaleY=".86"/></Setter.Value>
+                                </Setter>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -804,11 +869,14 @@
                 <ScaleTransform x:Name="RootScale" ScaleX="1" ScaleY="1"/>
             </Grid.RenderTransform>
 
-            <StackPanel x:Name="WindowLights" Orientation="Horizontal" Margin="20,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Left" WindowChrome.IsHitTestVisibleInChrome="True">
-                <Button Style="{StaticResource Light}" Background="#FF5F57" Click="Close_Click"/>
-                <Button Style="{StaticResource Light}" Background="#FEBC2E" Click="Min_Click"/>
-                <Button Style="{StaticResource Light}" Background="#28C840" Click="Max_Click"/>
-            </StackPanel>
+            <Border x:Name="WindowLights" CornerRadius="15" Background="#14FFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1" Padding="2"
+                    Margin="16,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Left" WindowChrome.IsHitTestVisibleInChrome="True">
+                <StackPanel Orientation="Horizontal">
+                    <Button Style="{StaticResource WindowCtl}" Tag="close" Content="&#xE8BB;" ToolTip="Close" Click="Close_Click"/>
+                    <Button Style="{StaticResource WindowCtl}" Content="&#xE921;" ToolTip="Minimize" Click="Min_Click"/>
+                    <Button x:Name="MaxBtn" Style="{StaticResource WindowCtl}" Content="&#xE922;" ToolTip="Maximize" Click="Max_Click"/>
+                </StackPanel>
+            </Border>
             <Button x:Name="SettingsBtn" Style="{StaticResource GlassIcon}" Width="34" Height="34" FontSize="15" Content="&#xE713;" ToolTip="Settings" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,16,0" WindowChrome.IsHitTestVisibleInChrome="True" Click="Settings_Click"/>
             <!-- Search source selector. Shown on the playlists home and search results (hidden
                  inside a playlist or the queue, where it has no effect). -->
@@ -896,7 +964,7 @@
                      ScrollViewer.CanContentScroll="True" ScrollViewer.IsDeferredScrollingEnabled="False"
                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                      VirtualizingPanel.ScrollUnit="Pixel"
-                     PreviewMouseWheel="List_PreviewMouseWheel" SelectionChanged="List_SelectionChanged">
+                     PreviewMouseWheel="List_PreviewMouseWheel" PreviewMouseMove="List_PreviewMouseMove" SelectionChanged="List_SelectionChanged">
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
                                     <Grid>
@@ -1252,6 +1320,23 @@
                                                     <TextBlock Style="{StaticResource RowHint}" Text="Move on to the next song when one ends"/>
                                                 </StackPanel>
                                                 <ToggleButton x:Name="AutoplayToggle" Grid.Column="1" Tag="Autoplay" Style="{StaticResource Switch}" VerticalAlignment="Center" Click="Setting_Click"/>
+                                            </Grid>
+                                            <Border Style="{StaticResource RowDivider}"/>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                                    <TextBlock Style="{StaticResource RowTitle}" Text="Crossfade"/>
+                                                    <TextBlock Style="{StaticResource RowHint}" Text="Blend the end of each song into the next one"/>
+                                                </StackPanel>
+                                                <Border Grid.Column="1" CornerRadius="15" Background="#14FFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1" Padding="2" VerticalAlignment="Center">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <RadioButton x:Name="Crossfade0" Style="{StaticResource Segment}" GroupName="Crossfade" Content="Off" Tag="0" Checked="Crossfade_Checked"/>
+                                                        <RadioButton x:Name="Crossfade3" Style="{StaticResource Segment}" GroupName="Crossfade" Content="3 s" Tag="3" Checked="Crossfade_Checked"/>
+                                                        <RadioButton x:Name="Crossfade6" Style="{StaticResource Segment}" GroupName="Crossfade" Content="6 s" Tag="6" Checked="Crossfade_Checked"/>
+                                                        <RadioButton x:Name="Crossfade9" Style="{StaticResource Segment}" GroupName="Crossfade" Content="9 s" Tag="9" Checked="Crossfade_Checked"/>
+                                                        <RadioButton x:Name="Crossfade12" Style="{StaticResource Segment}" GroupName="Crossfade" Content="12 s" Tag="12" Checked="Crossfade_Checked"/>
+                                                    </StackPanel>
+                                                </Border>
                                             </Grid>
                                             <Border Style="{StaticResource RowDivider}"/>
                                             <Grid>

@@ -95,24 +95,65 @@ static class Dlp
 {
     static readonly HttpClient Http = new();
     static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GlassPlayer", "tools");
-    static readonly string Exe = Path.Combine(Dir, "yt-dlp.exe");
-    static bool ready;
+    // The unpacked build (yt-dlp_win.zip) starts in ~0.7 s; the single-file yt-dlp.exe unpacks
+    // itself on every run (~1.6 s), which every song lookup paid for.
+    static readonly string FastDir = Path.Combine(Dir, "yt-dlp");
+    static readonly string FastExe = Path.Combine(FastDir, "yt-dlp.exe");
+    static readonly string SingleExe = Path.Combine(Dir, "yt-dlp.exe");
+    static string Exe => File.Exists(FastExe) ? FastExe : SingleExe;
+    static Task? ensuring;
 
-    public static async Task EnsureAsync()
+    /// <summary>Makes sure yt-dlp is installed (and refreshed every few days). Safe to call often.</summary>
+    public static Task EnsureAsync()
     {
-        if (ready) return;
+        lock (Http) return ensuring ??= EnsureCoreAsync().ContinueWith(t =>
+        {
+            if (t.IsFaulted) lock (Http) ensuring = null; // retry next time
+            return t;
+        }).Unwrap();
+    }
+
+    static async Task EnsureCoreAsync()
+    {
+        if (!File.Exists(FastExe))
+        {
+            try { await InstallFastAsync(); } catch { }
+        }
         if (!File.Exists(Exe))
         {
             Directory.CreateDirectory(Dir);
             var bytes = await Http.GetByteArrayAsync("https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe");
-            await File.WriteAllBytesAsync(Exe, bytes);
+            await File.WriteAllBytesAsync(SingleExe, bytes);
         }
         else if ((DateTime.UtcNow - File.GetLastWriteTimeUtc(Exe)).TotalDays > 5)
         {
             try { await RunAsync("-U"); } catch { }
-            File.SetLastWriteTimeUtc(Exe, DateTime.UtcNow);
+            try { File.SetLastWriteTimeUtc(Exe, DateTime.UtcNow); } catch { }
         }
-        ready = true;
+    }
+
+    static async Task InstallFastAsync()
+    {
+        Directory.CreateDirectory(Dir);
+        string zip = Path.Combine(Dir, "yt-dlp_win.zip.part");
+        string temp = Path.Combine(Dir, "yt-dlp.new");
+        try
+        {
+            using (var s = await Http.GetStreamAsync("https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_win.zip"))
+            using (var f = File.Create(zip))
+                await s.CopyToAsync(f);
+            if (Directory.Exists(temp)) Directory.Delete(temp, true);
+            System.IO.Compression.ZipFile.ExtractToDirectory(zip, temp);
+            if (!File.Exists(Path.Combine(temp, "yt-dlp.exe"))) throw new Exception("unexpected zip layout");
+            if (Directory.Exists(FastDir)) Directory.Delete(FastDir, true);
+            Directory.Move(temp, FastDir);
+            try { File.Delete(SingleExe); } catch { } // replaced by the faster build
+        }
+        finally
+        {
+            try { File.Delete(zip); } catch { }
+            try { if (Directory.Exists(temp)) Directory.Delete(temp, true); } catch { }
+        }
     }
 
     public static async Task<string> RunAsync(string args, bool allowPartial = false)
@@ -145,10 +186,24 @@ static class Dlp
     }
 
     /// <summary>Downloads the audio of a page to the cache and returns the local file path.</summary>
-    public static async Task<string> DownloadAsync(string url, string key)
+    static readonly Dictionary<string, Task<string>> downloads = new();
+
+    public static Task<string> DownloadAsync(string url, string key)
     {
-        var hit = Cache.Find(key);
-        if (hit != null) return hit;
+        if (Cache.Find(key) is { } hit) return Task.FromResult(hit);
+        lock (downloads)
+        {
+            // One download per song at a time (playback and background caching share it).
+            if (downloads.TryGetValue(key, out var running)) return running;
+            var task = DownloadCoreAsync(url, key);
+            downloads[key] = task;
+            _ = task.ContinueWith(_ => { lock (downloads) downloads.Remove(key); });
+            return task;
+        }
+    }
+
+    static async Task<string> DownloadCoreAsync(string url, string key)
+    {
         await EnsureAsync();
         Directory.CreateDirectory(Cache.Dir);
         await RunAsync($"-f \"bestaudio[ext=m4a]/bestaudio/18/best\" --no-playlist --no-warnings -q --no-progress -o \"{Path.Combine(Cache.Dir, key)}.%(ext)s\" \"{url}\"");
@@ -174,7 +229,20 @@ class SoundCloud : IProvider
     /// <summary>Set while signed in to SoundCloud: lets streams use your account (e.g. Go+ tracks).</summary>
     public static string? OAuthToken { get; set; }
 
-    public async Task<string> ClientIdAsync(bool refresh = false)
+    Task<string>? clientIdTask;
+
+    // Shared, so searches and song lookups running at the same time read the site only once.
+    public Task<string> ClientIdAsync(bool refresh = false)
+    {
+        lock (Http)
+        {
+            if (refresh || clientIdTask == null || clientIdTask.IsFaulted || clientIdTask.IsCanceled)
+                clientIdTask = FetchClientIdAsync(refresh);
+            return clientIdTask;
+        }
+    }
+
+    async Task<string> FetchClientIdAsync(bool refresh)
     {
         if (clientId != null && !refresh) return clientId;
         var html = await Http.GetStringAsync("https://soundcloud.com");
@@ -226,14 +294,18 @@ class SoundCloud : IProvider
             // Prefer the plain MP3 stream; many newer tracks only offer HLS, which VLC also
             // streams. Encrypted (DRM) HLS variants are skipped.
             string? progressive = null, hls = null;
+            int transcodings = 0;
             if (t.TryGetProperty("media", out var media) && media.TryGetProperty("transcodings", out var tr))
                 foreach (var x in tr.EnumerateArray())
                 {
+                    transcodings++;
                     string? protocol = x.GetProperty("format").GetProperty("protocol").GetString();
                     if (protocol == "progressive") progressive ??= x.GetProperty("url").GetString();
                     else if (protocol == "hls") hls ??= x.GetProperty("url").GetString();
                 }
             progressive ??= hls;
+            // Only encrypted (DRM) streams: it can never play here, so don't offer it at all.
+            if (progressive == null && transcodings > 0) return null;
             string auth = t.TryGetProperty("track_authorization", out var ta) ? ta.GetString() ?? "" : "";
             string? art = t.TryGetProperty("artwork_url", out var a) && a.ValueKind == JsonValueKind.String ? a.GetString() : null;
             if (art == null && t.GetProperty("user").TryGetProperty("avatar_url", out var av) && av.ValueKind == JsonValueKind.String) art = av.GetString();
@@ -287,9 +359,7 @@ class SoundCloud : IProvider
                 res.EnsureSuccessStatusCode();
                 using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
                 var media = doc.RootElement.GetProperty("url").GetString()!;
-                bool isHls = parts[0].Contains("/hls", StringComparison.OrdinalIgnoreCase) || media.Contains(".m3u8", StringComparison.OrdinalIgnoreCase);
-                if (!isHls) _ = Task.Run(() => SaveToCacheAsync(media, key));
-                return media; // VLC streams this URL directly
+                return media; // VLC streams this URL directly; Preloader.KeepForReplay saves it
             }
             catch { }
         }
@@ -303,8 +373,14 @@ class SoundCloud : IProvider
         return null;
     }
 
-    static async Task SaveToCacheAsync(string media, string key)
+    static readonly HashSet<string> saving = new();
+
+    /// <summary>Saves a progressive (MP3) stream to the cache. HLS playlists are skipped.</summary>
+    internal static async Task SaveToCacheAsync(string media, string key)
     {
+        if (media.Contains(".m3u8", StringComparison.OrdinalIgnoreCase) || media.Contains("/playlist/", StringComparison.OrdinalIgnoreCase)) return;
+        if (Cache.Find(key) != null) return;
+        lock (saving) if (!saving.Add(key)) return;
         try
         {
             var path = Cache.PathFor(key, "mp3");
@@ -314,6 +390,7 @@ class SoundCloud : IProvider
             File.Move(path + ".tmp", path, true);
         }
         catch { try { File.Delete(Cache.PathFor(key, "mp3") + ".tmp"); } catch { } }
+        finally { lock (saving) saving.Remove(key); }
     }
 }
 
@@ -457,9 +534,15 @@ class YouTubeMusic : IProvider
         return list;
     }
 
-    // Downloads the audio to the cache and returns the local file path.
-    public Task<string?> ResolveAsync(Track t)
-        => Dlp.DownloadAsync($"https://music.youtube.com/watch?v={t.Id}", "yt" + t.Id).ContinueWith(x => (string?)x.Result);
+    // Streams right away (direct audio URL from yt-dlp); Preloader.KeepForReplay saves the file
+    // for instant replays. Previously the whole file was downloaded before playing.
+    public async Task<string?> ResolveAsync(Track t)
+    {
+        string page = $"https://music.youtube.com/watch?v={t.Id}", key = "yt" + t.Id;
+        if (Cache.Find(key) is { } hit) return hit;
+        try { if (await Dlp.StreamUrlAsync(page) is { } direct) return direct; } catch { }
+        return await Dlp.DownloadAsync(page, key);
+    }
 }
 
 /// <summary>

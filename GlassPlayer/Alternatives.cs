@@ -32,20 +32,27 @@ static class Alternatives
         var artistWords = Words(artist);
         string query = $"{artist} {title}".Trim();
 
+        // Search both services at the same time (was one after the other). SoundCloud streams
+        // start fastest, so it wins near-ties.
+        var sources = new[] { "SoundCloud", "YouTube Music" }
+            .Where(s => s != skipSource && providers.ContainsKey(s)).ToList();
+        var searches = sources.Select(async s =>
+        {
+            try { return await providers[s].SearchAsync(query); }
+            catch { return new List<Track>(); }
+        }).ToList();
+        var allResults = await Task.WhenAll(searches);
+
         Track? best = null;
         double bestScore = 0;
-        foreach (var source in new[] { "SoundCloud", "YouTube Music" }) // SoundCloud streams start fastest
+        for (int i = 0; i < sources.Count; i++)
         {
-            if (source == skipSource || !providers.TryGetValue(source, out var provider)) continue;
-            List<Track> results;
-            try { results = await provider.SearchAsync(query); }
-            catch { continue; }
-            foreach (var c in results.Take(12))
+            foreach (var c in allResults[i].Take(12))
             {
                 double s = Score(c, titleWords, artistWords, title, track.DurationMs);
+                if (i > 0 && s > 0) s -= .01; // tie-break toward SoundCloud
                 if (s > bestScore) { bestScore = s; best = c; }
             }
-            if (bestScore >= .95) break; // near-certain match, no need to search further
         }
         // Full title match + close length is enough even when the credited artist differs
         // (region-locked tracks are often re-uploads credited to someone else).
@@ -67,6 +74,9 @@ static class Alternatives
         if (coverage < .75) return 0; // must clearly be the same song title
         double score = .6 * coverage;
         if (artistWords.Count > 0 && artistWords.All(candidateWords.Contains)) score += .2;
+        // Posted by the artist themself (not a fan re-upload that only names them in the title).
+        var uploaderWords = new HashSet<string>(Norm(c.Artist).Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        if (artistWords.Count > 0 && artistWords.All(uploaderWords.Contains)) score += .05;
 
         if (durationMs > 0 && c.DurationMs > 0)
         {
