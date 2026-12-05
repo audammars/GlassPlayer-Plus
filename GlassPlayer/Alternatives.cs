@@ -20,9 +20,11 @@ static class Alternatives
     // of "4100 One Mic", not a different title).
     static readonly HashSet<string> Filler = new() { "the", "a", "an", "and", "feat", "ft", "with", "x", "official", "audio", "video", "lyrics", "prod", "by", "verse" };
 
-    public static async Task<Track?> FindAsync(Track track, IReadOnlyDictionary<string, IProvider> providers)
+    /// <param name="skipSource">A source whose copy couldn't be streamed (e.g. DRM-protected on SoundCloud).</param>
+    public static async Task<Track?> FindAsync(Track track, IReadOnlyDictionary<string, IProvider> providers, string? skipSource = null)
     {
-        lock (Found) { if (Found.TryGetValue(track.Id, out var known)) return known; }
+        string key = skipSource == null ? track.Id : track.Id + "|" + skipSource;
+        lock (Found) { if (Found.TryGetValue(key, out var known)) return known; }
 
         string title = Lyrics.CleanTitle(track.Title);
         string artist = Lyrics.MainArtist(track.Artist);
@@ -34,7 +36,7 @@ static class Alternatives
         double bestScore = 0;
         foreach (var source in new[] { "SoundCloud", "YouTube Music" }) // SoundCloud streams start fastest
         {
-            if (!providers.TryGetValue(source, out var provider)) continue;
+            if (source == skipSource || !providers.TryGetValue(source, out var provider)) continue;
             List<Track> results;
             try { results = await provider.SearchAsync(query); }
             catch { continue; }
@@ -48,7 +50,7 @@ static class Alternatives
         // Full title match + close length is enough even when the credited artist differs
         // (region-locked tracks are often re-uploads credited to someone else).
         var result = bestScore >= .65 ? best : null;
-        lock (Found) { Found[track.Id] = result; }
+        lock (Found) { Found[key] = result; }
         return result;
     }
 

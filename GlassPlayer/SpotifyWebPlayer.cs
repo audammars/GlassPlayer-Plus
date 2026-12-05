@@ -21,6 +21,8 @@ class WebPlayer
     bool started;
     WebState? last;
     string? deviceId;
+    /// <summary>Spotify refused the account itself (free plan).</summary>
+    public bool AccountError { get; private set; }
 
     public WebPlayer(WebView2 web, Spotify sp) { this.web = web; this.sp = sp; }
 
@@ -69,6 +71,7 @@ class WebPlayer
                     ready.TrySetResult(deviceId!);
                     break;
                 case "error":
+                    if (m.GetProperty("msg").GetString()?.StartsWith("account_error") == true) AccountError = true;
                     ready.TrySetException(new Exception(m.GetProperty("msg").GetString()));
                     break;
                 case "state":

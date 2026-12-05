@@ -985,6 +985,15 @@ public partial class MainWindow : Window
             SetPlaying(false);
             if (t.Source == "Spotify" && providers["Spotify"] is Spotify sp)
             {
+                // Free Spotify plan: Spotify won't let other apps play its music, so play
+                // the same song from SoundCloud / YouTube Music instead.
+                if (await sp.CheckPremiumAsync() == false)
+                {
+                    if (requestId != Volatile.Read(ref playbackRequestId)) return;
+                    await PlayAlternativeAsync(t, requestId, "Spotify needs Premium to play songs.", freePlan: true);
+                    return;
+                }
+                if (requestId != Volatile.Read(ref playbackRequestId)) return;
                 Status.Text = "Starting Spotify…";
                 if (sp.Web != null) await sp.Web.StartAsync();
                 if (requestId != Volatile.Read(ref playbackRequestId)) return;
@@ -996,6 +1005,12 @@ public partial class MainWindow : Window
                 }
                 string device;
                 try { device = await sp.PlayAsync(t.OpenUri!); }
+                catch (SpotifyPremiumRequiredException)
+                {
+                    if (requestId != Volatile.Read(ref playbackRequestId)) return;
+                    await PlayAlternativeAsync(t, requestId, "Spotify needs Premium to play songs.", freePlan: true);
+                    return;
+                }
                 catch (SpotifyTrackUnavailableException unavailable)
                 {
                     // Spotify refuses this one track for this account: play the same song
@@ -1056,9 +1071,10 @@ public partial class MainWindow : Window
 
     readonly HashSet<string> spotifyRefused = new(); // tracks Spotify refused this session
 
-    async Task PlayAlternativeAsync(Track t, int requestId, string why)
+    async Task PlayAlternativeAsync(Track t, int requestId, string why, bool freePlan = false)
     {
-        Status.Text = "Spotify can't play this one here. Finding it on SoundCloud / YouTube…";
+        Status.Text = freePlan ? "Finding this song on SoundCloud / YouTube…"
+                               : "Spotify can't play this one here. Finding it on SoundCloud / YouTube…";
         var alt = await Alternatives.FindAsync(t, providers);
         if (requestId != Volatile.Read(ref playbackRequestId)) return;
         if (alt == null)
@@ -1067,7 +1083,19 @@ public partial class MainWindow : Window
             SetPlaying(false);
             return;
         }
-        var url = await providers[alt.Source].ResolveAsync(alt);
+        string? url = null;
+        try { url = await providers[alt.Source].ResolveAsync(alt); } catch { }
+        if (url == null && requestId == Volatile.Read(ref playbackRequestId))
+        {
+            // That copy can't be streamed (some SoundCloud uploads are DRM-protected):
+            // try the best match from the other source.
+            var other = await Alternatives.FindAsync(t, providers, skipSource: alt.Source);
+            if (other != null)
+            {
+                try { url = await providers[other.Source].ResolveAsync(other); } catch { }
+                if (url != null) alt = other;
+            }
+        }
         if (requestId != Volatile.Read(ref playbackRequestId)) return;
         if (url == null)
         {
@@ -1079,7 +1107,8 @@ public partial class MainWindow : Window
         engine!.Open(url);
         playStart = DateTime.UtcNow;
         SetPlaying(true);
-        Status.Text = $"Playing from {alt.Source} (not playable on Spotify here)";
+        Status.Text = freePlan ? $"Playing from {alt.Source} (Spotify free plan)"
+                               : $"Playing from {alt.Source} (not playable on Spotify here)";
     }
 
     void SetPlaying(bool on)
@@ -3268,7 +3297,7 @@ public partial class MainWindow : Window
         if (!spotify.SignedIn)
         {
             SpotifyName.Text = "Not connected";
-            SpotifyDetail.Text = "Connect your Premium account to play full tracks.";
+            SpotifyDetail.Text = "Connect to bring in your playlists. With Premium, songs play straight from Spotify.";
             SpotifyAction.Content = "Connect";
             SetAvatar(null, "S");
             return;
@@ -3292,7 +3321,7 @@ public partial class MainWindow : Window
             {
                 "premium" => "Spotify Premium",
                 null => "Connected",
-                _ => "Free plan. Playback needs Premium"
+                _ => "Free plan. Songs play from SoundCloud / YouTube Music"
             };
             SpotifyDetail.Text = pr.Country != null ? $"{plan} ({pr.Country})" : plan;
             SetAvatar(pr.Image, pr.Name.Length > 0 ? pr.Name[..1].ToUpper() : "S");

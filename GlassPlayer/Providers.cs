@@ -492,6 +492,8 @@ class Spotify : IProvider
     public bool Enabled => id != null;
     public static bool AutoLaunch = true;
     public WebPlayer? Web;   // built-in "Glass" Spotify device
+    /// <summary>true = Premium, false = free plan (songs play from SoundCloud / YouTube Music), null = not known yet.</summary>
+    public bool? Premium;
     bool UseWeb;
     public Task<string> GetTokenAsync() => TokenAsync();
     public bool SignedIn => refresh != null || File.Exists(Store);
@@ -798,11 +800,18 @@ class Spotify : IProvider
     // ---- account ----
     public record Profile(string Name, string? Plan, string? Country, string? Image);
 
-    public async Task ConnectAsync() => await TokenAsync();
+    public async Task ConnectAsync() { Premium = null; await TokenAsync(); }
+
+    /// <summary>Learns the account's plan once (one /me call); later calls use the cached answer.</summary>
+    public async Task<bool?> CheckPremiumAsync()
+    {
+        if (Premium == null) { try { await ProfileAsync(); } catch { } }
+        return Premium;
+    }
 
     public void SignOut()
     {
-        access = null; refresh = null;
+        access = null; refresh = null; Premium = null;
         try { File.Delete(Store); } catch { }
     }
 
@@ -815,7 +824,9 @@ class Spotify : IProvider
         var e = doc.RootElement;
         string? Str(string k) => e.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         string? img = e.TryGetProperty("images", out var im) && im.ValueKind == JsonValueKind.Array && im.GetArrayLength() > 0 ? im[0].GetProperty("url").GetString() : null;
-        return new Profile(Str("display_name") ?? Str("id") ?? "Spotify user", Str("product"), Str("country"), img);
+        string? plan = Str("product");
+        if (plan != null) Premium = plan == "premium";
+        return new Profile(Str("display_name") ?? Str("id") ?? "Spotify user", plan, Str("country"), img);
     }
 
     // ---- playback (Spotify Connect) ----
@@ -861,6 +872,9 @@ class Spotify : IProvider
         if (Web != null)
         {
             var dev = await Web.WaitReadyAsync(TimeSpan.FromSeconds(15));
+            // The in-app player refuses free accounts ("account_error"); don't go on to
+            // launch the desktop app, which would refuse too.
+            if (dev == null && Web.AccountError) { Premium = false; throw new SpotifyPremiumRequiredException(); }
             if (dev != null)
             {
                 Web.ClearState();
@@ -875,7 +889,7 @@ class Spotify : IProvider
                     // "Restriction violated" usually means this one track can't be played on
                     // this account (region-locked, removed, replaced by a re-release).
                     if (r.StatusCode == HttpStatusCode.Forbidden && await IsPremiumRequiredAsync(r))
-                        throw new Exception("Spotify Premium is required for playback.");
+                        { Premium = false; throw new SpotifyPremiumRequiredException(); }
                     if (r.StatusCode == HttpStatusCode.Forbidden && !checkedTrack)
                     {
                         checkedTrack = true;
@@ -904,7 +918,7 @@ class Spotify : IProvider
             await Task.Delay(attempt == 0 ? 600 : 1500);
             var res = await SendAsync(HttpMethod.Put, $"/me/player/play?device_id={dev}", new { uris = new[] { uri } });
             if (res.StatusCode == HttpStatusCode.Forbidden && await IsPremiumRequiredAsync(res))
-                throw new Exception("Spotify Premium is required for playback.");
+                { Premium = false; throw new SpotifyPremiumRequiredException(); }
             if (res.IsSuccessStatusCode)
             {
                 await Task.Delay(1500);
@@ -996,6 +1010,12 @@ class SpotifyRateLimitedException : Exception
                 ? $"Try again in about {Math.Ceiling(retryAfter.TotalMinutes):0} minutes."
                 : "Try again in a minute."))
         => RetryAfter = retryAfter;
+}
+
+/// <summary>The account is on Spotify's free plan, which other apps can't play music from.</summary>
+class SpotifyPremiumRequiredException : Exception
+{
+    public SpotifyPremiumRequiredException() : base("Playing songs from Spotify needs Spotify Premium.") { }
 }
 
 /// <summary>Spotify won't play this particular track for this account (region lock, takedown…).</summary>
