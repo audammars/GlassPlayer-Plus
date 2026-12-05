@@ -908,7 +908,7 @@ class Spotify : IProvider
         string? Str(string k) => e.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         string? img = e.TryGetProperty("images", out var im) && im.ValueKind == JsonValueKind.Array && im.GetArrayLength() > 0 ? im[0].GetProperty("url").GetString() : null;
         string? plan = Str("product");
-        if (plan != null) Premium = plan == "premium";
+        if (plan != null && Environment.GetEnvironmentVariable("GLASSPLAYER_TEST_FREE_SPOTIFY") != "1") Premium = plan == "premium";
         return new Profile(Str("display_name") ?? Str("id") ?? "Spotify user", plan, Str("country"), img);
     }
 

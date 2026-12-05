@@ -78,7 +78,7 @@ public partial class MainWindow : Window
     AudioEngine? engine;
     long fallbackMs;
     bool importOpen;
-    readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    readonly DispatcherTimer timer = new(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(250) };
     readonly DispatcherTimer seekDebounce = new() { Interval = TimeSpan.FromMilliseconds(300) };
     readonly DispatcherTimer volDebounce = new() { Interval = TimeSpan.FromMilliseconds(300) };
     readonly DispatcherTimer queueToastTimer = new() { Interval = TimeSpan.FromMilliseconds(1800) };
@@ -128,6 +128,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        SetLibraryWide(true); // nothing playing yet: the library uses the whole window
         // Switching playlist/search/queue swaps the list contents; don't keep gliding into it.
         ((System.Collections.Specialized.INotifyCollectionChanged)List.Items).CollectionChanged += (_, _) => StopSmoothScroll();
         listScrollFadeTimer.Tick += (_, _) =>
@@ -939,15 +940,7 @@ public partial class MainWindow : Window
         if (fullscreen && cfg.FullscreenVideos) _ = LoadVideoAsync(t);
         advanced = false;
         fallbackMs = t.DurationMs;
-        if (PlayerPanel.Visibility != Visibility.Visible)
-        {
-            PlayerPanel.Visibility = Visibility.Visible;
-            PlayerPanel.Opacity = 0;
-            var panelShift = new TranslateTransform(0, 8);
-            PlayerPanel.RenderTransform = panelShift;
-            Fade(PlayerPanel, 0, 1, 280);
-            Anim(panelShift, TranslateTransform.YProperty, 0, 320);
-        }
+        if (PlayerPanel.Visibility != Visibility.Visible) RevealPlayer();
         // Gentle "settle" on the cover for each new track (was an instant .96 -> 1 snap).
         var settle = new DoubleAnimation(.95, 1, TimeSpan.FromMilliseconds(420)) { EasingFunction = MoveEase };
         ArtScale.BeginAnimation(ScaleTransform.ScaleXProperty, settle);
@@ -1105,6 +1098,42 @@ public partial class MainWindow : Window
         PrepareUpcoming();
     }
 
+    // ---- library fills the window until the first song plays ----
+    void SetLibraryWide(bool wide)
+    {
+        foreach (var el in new FrameworkElement[] { LibraryGlass, LibraryPanel })
+        {
+            el.BeginAnimation(WidthProperty, null);
+            el.Width = double.NaN;
+            el.HorizontalAlignment = HorizontalAlignment.Stretch;
+            Grid.SetColumnSpan(el, wide ? 3 : 1);
+        }
+    }
+
+    /// <summary>First song: the library glides back to its column and the player slides in.</summary>
+    void RevealPlayer()
+    {
+        double from = LibraryPanel.ActualWidth, to = LibraryColumn.ActualWidth > 0 ? LibraryColumn.ActualWidth : 350;
+        PlayerPanel.Visibility = Visibility.Visible;
+        PlayerPanel.Opacity = 0;
+        var panelShift = new TranslateTransform(48, 0);
+        PlayerPanel.RenderTransform = panelShift;
+        if (Grid.GetColumnSpan(LibraryPanel) > 1 && from > to + 1 && IsLoaded)
+        {
+            var glide = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(560)) { EasingFunction = MoveEase };
+            glide.Completed += (_, _) => SetLibraryWide(false);
+            foreach (var el in new FrameworkElement[] { LibraryGlass, LibraryPanel })
+            {
+                el.HorizontalAlignment = HorizontalAlignment.Left;
+                el.Width = from;
+                el.BeginAnimation(WidthProperty, glide);
+            }
+        }
+        else SetLibraryWide(false);
+        Fade(PlayerPanel, 0, 1, 460);
+        Anim(panelShift, TranslateTransform.XProperty, 0, 620);
+    }
+
     // ---- getting songs ready ahead of time ----
     Preloader preloader = null!;
     const int SkipFadeMs = 160;
@@ -1129,8 +1158,20 @@ public partial class MainWindow : Window
     /// <summary>Readies the next songs (queue, shuffle pick or playlist order), downloaded in full.</summary>
     void PrepareUpcoming()
     {
-        try { foreach (var t in Upcoming().Take(2)) Warm(t, keep: true); } catch { }
+        try
+        {
+            var next = Upcoming().Take(2).ToList();
+            foreach (var t in next) Warm(t, keep: true);
+            // In full screen, the next song's music video downloads now so it's there when the song starts.
+            if (fullscreen && cfg.FullscreenVideos && next.Count > 0) PrefetchVideo(next[0]);
+        }
+        catch { }
     }
+
+    static void PrefetchVideo(Track t) => _ = Task.Run(async () =>
+    {
+        try { if (await MusicVideo.FindIdAsync(t) is { } id) await MusicVideo.DownloadAsync(id); } catch { }
+    });
 
     // The shuffle pick for Next is made ahead of time so it can be prepared too.
     string? preparedShuffleKey;
@@ -1185,6 +1226,8 @@ public partial class MainWindow : Window
     void WarmUpServices()
     {
         hoverWarmTimer.Tick += (_, _) => { hoverWarmTimer.Stop(); Warm(hoverTrack, keep: false); };
+        // Testing aid: behave like a free Spotify account (songs play from SoundCloud / YouTube).
+        if (spotify != null && Environment.GetEnvironmentVariable("GLASSPLAYER_TEST_FREE_SPOTIFY") == "1") spotify.Premium = false;
         _ = Task.Run(async () =>
         {
             try { await Dlp.EnsureAsync(); } catch { }               // first YouTube song: no install wait
@@ -1330,9 +1373,9 @@ public partial class MainWindow : Window
             pendingResumeMs = state.PositionMs;
             nowPlaying = t;
             fallbackMs = t.DurationMs;
+            // The player stays hidden until you play something: the library fills the window.
+            // Your play key or the Windows media controls pick this song up where it stopped.
             media?.SetTrack(t);
-            PlayerPanel.Visibility = Visibility.Visible;
-            PlayerPanel.Opacity = 1;
             TitleText.Text = t.Title;
             ArtistText.Text = t.Artist;
             ArtScale.ScaleX = ArtScale.ScaleY = 1;
@@ -1343,8 +1386,6 @@ public partial class MainWindow : Window
             Dur.Text = t.DurationMs > 0 ? Fmt(TimeSpan.FromMilliseconds(t.DurationMs)) : "0:00";
             updating = false;
             SetPlaying(false);
-            _ = LoadPlayerArtworkAsync(t, Volatile.Read(ref playbackRequestId));
-            Status.Text = $"Paused at {Fmt(TimeSpan.FromMilliseconds(state.PositionMs))} \u2022 press play to pick up where you left off";
         }
         catch { pendingResume = null; }
     }
@@ -2225,8 +2266,9 @@ public partial class MainWindow : Window
     static readonly Color LyricPlain = Color.FromArgb(0xF2, 0xFF, 0xFF, 0xFF);
     // Full screen shows the lyrics without a card, straight over the (darkened) backdrop,
     // so upcoming lines are dim white instead of dark.
-    Color LyricPastColor => fullscreen ? Color.FromArgb(0x8C, 0xFF, 0xFF, 0xFF) : LyricPast;
-    Color LyricUpcomingColor => fullscreen ? Color.FromArgb(0x5C, 0xFF, 0xFF, 0xFF) : LyricUpcoming;
+    // Dimmer than before so the current line stands out clearly even over a bright video.
+    Color LyricPastColor => fullscreen ? Color.FromArgb(0x6E, 0xFF, 0xFF, 0xFF) : LyricPast;
+    Color LyricUpcomingColor => fullscreen ? Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF) : LyricUpcoming;
     double LyricFontSize => fullscreen ? 30 : 23;
     double LyricLineHeight => fullscreen ? 40 : 30;
 
@@ -2239,7 +2281,9 @@ public partial class MainWindow : Window
     bool lyricsSynced;
     int activeLyric = -1;
     DateTime lyricsManualScrollUntil;
-    readonly DispatcherTimer lyricsTimer = new() { Interval = TimeSpan.FromMilliseconds(80) };
+    // Normal priority, not the default Background: busy full-screen rendering (blurred
+    // backdrop, video) could starve a Background timer on slower PCs, so the highlight froze.
+    readonly DispatcherTimer lyricsTimer = new(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(80) };
     Color lyricsAccent = Color.FromRgb(0x4A, 0x4A, 0x57);
 
     void Lyrics_Click(object sender, RoutedEventArgs e) => ToggleLyrics(!lyricsOpen);
@@ -2627,6 +2671,7 @@ public partial class MainWindow : Window
             FsArt.Source ??= ArtBrush.ImageSource;
             Anim(FullscreenBackdrop, OpacityProperty, 1, 420);
             if (cfg.FullscreenVideos && (!ReferenceEquals(videoTrack, nowPlaying) || !videoReady)) _ = LoadVideoAsync(nowPlaying);
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(PrepareUpcoming)); // next song's video too
         }
         else
         {
@@ -2780,7 +2825,7 @@ public partial class MainWindow : Window
     CancellationTokenSource? videoCts;
     string? videoId;
     bool videoReady, videoPlaying, videoFallbackTried, videoFinished;
-    readonly DispatcherTimer videoSyncTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
+    readonly DispatcherTimer videoSyncTimer = new(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(400) };
 
     async Task LoadVideoAsync(Track? track)
     {

@@ -15,7 +15,7 @@ namespace GlassPlayer;
 sealed class MiniPlayerWindow : Window
 {
     readonly MainWindow main;
-    readonly DispatcherTimer tick = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    readonly DispatcherTimer tick = new(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(250) };
     readonly ImageBrush cover = new() { Stretch = Stretch.UniformToFill };
     readonly TextBlock title = new() { FontSize = 13.5, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
     readonly TextBlock artist = new() { FontSize = 11.5, Opacity = .6, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 1, 0, 0) };

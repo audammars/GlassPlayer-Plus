@@ -30,13 +30,24 @@ static class MusicVideo
         lock (Gate) { if (FoundIds.TryGetValue(key, out var known)) return known; }
 
         string nTitle = Norm(title), nArtist = Norm(artist);
+        // "Sunflower - Spider-Man: Into the Spider-Verse" → the video is just "Sunflower (…)".
+        string nBase = Norm(Regex.Split(title, @"\s+[-–—]\s+|\s*[\(\[]")[0]);
+        if (nBase.Length < 2) nBase = nTitle;
         string? id = null;
         int checkedCount = 0;
-        if (nTitle.Length > 0)
+        var tried = new HashSet<string>();
+        bool unsure = false;
+        // "official video" makes YouTube Music list the real video first (Starboy, Levitating
+        // only show up this way); the plain search is the backup.
+        foreach (var query in new[] { $"{artist} {title} official video", $"{artist} {title}" })
         {
-            var results = await YouTubeMusic.SearchVideosAsync($"{artist} {title}");
+            if (id != null || nTitle.Length == 0 || checkedCount > 3) break;
+            List<(Track Track, string VideoType)> results;
+            try { results = await YouTubeMusic.SearchVideosAsync(query); }
+            catch { unsure = true; continue; }
             foreach (var (r, type) in results.Take(10))
             {
+                if (!tried.Add(r.Id)) continue;
                 // Only YouTube Music's "official music video" class (posted by the artist or
                 // their label). Fan uploads, lyric videos, covers and edits are "UGC" and are
                 // never used; if there's no official video the ambient cover stays.
@@ -44,7 +55,7 @@ static class MusicVideo
                 string rt = Norm(r.Title), ra = Norm(r.Artist);
                 // Same song: the video title must be the song title, optionally followed by a
                 // tag like "(Official Music Video)" — not a different song by the same artist.
-                if (!rt.StartsWith(nTitle) && !rt.Contains(" " + nTitle + " ") && !rt.EndsWith(" " + nTitle)) continue;
+                if (!TitleMatches(rt, nTitle) && !TitleMatches(rt, nBase)) continue;
                 // Posted under the artist's own name (YouTube Music shows the artist for OMVs).
                 if (nArtist.Length > 0 && !ra.Contains(nArtist)) continue;
                 // Official audio, visualizers, live performances etc. aren't the music video.
@@ -52,12 +63,15 @@ static class MusicVideo
                 // YouTube Music's label isn't always right (it has tagged fan lyric uploads as
                 // official), so confirm against the real YouTube page before using it.
                 if (++checkedCount > 3) break;
-                if (!await IsGenuineAsync(r.Id, nTitle, nArtist)) continue;
+                var genuine = await IsGenuineAsync(r.Id, TitleMatches(rt, nTitle) ? nTitle : nBase, nArtist);
+                if (genuine == null) unsure = true;
+                if (genuine != true) continue;
                 id = r.Id;
                 break;
             }
         }
-        lock (Gate) { FoundIds[key] = id; }
+        // A check that failed for a passing reason isn't remembered as "no video".
+        if (id != null || !unsure) lock (Gate) { FoundIds[key] = id; }
         return id;
     }
 
@@ -104,7 +118,7 @@ static class MusicVideo
     /// VEVO), or from a label/platform channel whose upload is titled as the (music) video and is
     /// verified or widely watched. Very low view counts are rejected: official videos are never obscure.
     /// </summary>
-    static async Task<bool> IsGenuineAsync(string id, string nTitle, string nArtist)
+    static async Task<bool?> IsGenuineAsync(string id, string nTitle, string nArtist)
     {
         try
         {
@@ -130,8 +144,11 @@ static class MusicVideo
             if (!artistsOwn && !labelOrPlatform) return false;
             return views >= 10_000;
         }
-        catch { return false; }
+        catch { return null; } // couldn't check (network, YouTube busy): try again next time
     }
+
+    static bool TitleMatches(string rt, string t) =>
+        t.Length > 0 && (rt == t || rt.StartsWith(t + " ") || rt.Contains(" " + t + " ") || rt.EndsWith(" " + t));
 
     static bool HasWord(string text, string word) => (" " + text + " ").Contains(" " + word + " ");
 

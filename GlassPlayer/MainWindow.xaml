@@ -853,8 +853,8 @@
                 <Border.Background>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
                         <GradientStop Color="#00000000" Offset=".3"/>
-                        <GradientStop Color="#A6000000" Offset=".75"/>
-                        <GradientStop Color="#B3000000" Offset="1"/>
+                        <GradientStop Color="#C2000000" Offset=".72"/>
+                        <GradientStop Color="#CC000000" Offset="1"/>
                     </LinearGradientBrush>
                 </Border.Background>
             </Border>
@@ -1343,7 +1343,7 @@
                                                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                                     <TextBlock Style="{StaticResource RowTitle}" Text="Resume where you left off"/>
-                                                    <TextBlock Style="{StaticResource RowHint}" Text="Reopen on your last song, paused at the same spot, with your queue"/>
+                                                    <TextBlock Style="{StaticResource RowHint}" Text="Keep your queue, and let your keyboard's play key pick up your last song where it stopped"/>
                                                 </StackPanel>
                                                 <ToggleButton x:Name="ResumeToggle" Grid.Column="1" Tag="Resume" Style="{StaticResource Switch}" VerticalAlignment="Center" Click="Setting_Click"/>
                                             </Grid>
