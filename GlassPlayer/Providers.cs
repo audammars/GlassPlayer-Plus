@@ -41,7 +41,7 @@ static class Config
     // development mode, only accounts added under User Management in its dashboard can sign in.
     static readonly Dictionary<string, string> builtIn = new() { ["SPOTIFY_CLIENT_ID"] = "767e2eb033c2432eb73d10fe722a1959" };
 
-    public static readonly string UserFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GlassPlayer", "config.json");
+    public static readonly string UserFile = Path.Combine(AppPaths.Roaming, "config.json");
     static readonly Dictionary<string, string> user = Load(UserFile);
     static readonly Dictionary<string, string> app = Load(Path.Combine(AppContext.BaseDirectory, "config.json"));
 
@@ -64,7 +64,7 @@ static class Config
 /// <summary>Downloaded songs are kept here briefly so replays are instant.</summary>
 static class Cache
 {
-    public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GlassPlayer", "cache");
+    public static readonly string Dir = Path.Combine(AppPaths.Local, "cache");
 
     public static string? Find(string key)
     {
@@ -94,12 +94,16 @@ static class Cache
 static class Dlp
 {
     static readonly HttpClient Http = new();
-    static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GlassPlayer", "tools");
+    static readonly string Dir = Path.Combine(AppPaths.Local, "tools");
     // The unpacked build (yt-dlp_win.zip) starts in ~0.7 s; the single-file yt-dlp.exe unpacks
     // itself on every run (~1.6 s), which every song lookup paid for.
     static readonly string FastDir = Path.Combine(Dir, "yt-dlp");
-    static readonly string FastExe = Path.Combine(FastDir, "yt-dlp.exe");
-    static readonly string SingleExe = Path.Combine(Dir, "yt-dlp.exe");
+    static readonly bool Mac = OperatingSystem.IsMacOS();
+    // yt-dlp's own file names: the Mac build is universal (Apple silicon and Intel).
+    static readonly string ExeName = Mac ? "yt-dlp_macos" : "yt-dlp.exe";
+    static readonly string ZipName = Mac ? "yt-dlp_macos.zip" : "yt-dlp_win.zip";
+    static readonly string FastExe = Path.Combine(FastDir, ExeName);
+    static readonly string SingleExe = Path.Combine(Dir, ExeName);
     static string Exe => File.Exists(FastExe) ? FastExe : SingleExe;
     static Task? ensuring;
 
@@ -122,8 +126,9 @@ static class Dlp
         if (!File.Exists(Exe))
         {
             Directory.CreateDirectory(Dir);
-            var bytes = await Http.GetByteArrayAsync("https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe");
+            var bytes = await Http.GetByteArrayAsync("https://github.com/yt-dlp/yt-dlp/releases/latest/download/" + ExeName);
             await File.WriteAllBytesAsync(SingleExe, bytes);
+            MakeRunnable(SingleExe);
         }
         else if ((DateTime.UtcNow - File.GetLastWriteTimeUtc(Exe)).TotalDays > 5)
         {
@@ -135,16 +140,17 @@ static class Dlp
     static async Task InstallFastAsync()
     {
         Directory.CreateDirectory(Dir);
-        string zip = Path.Combine(Dir, "yt-dlp_win.zip.part");
+        string zip = Path.Combine(Dir, ZipName + ".part");
         string temp = Path.Combine(Dir, "yt-dlp.new");
         try
         {
-            using (var s = await Http.GetStreamAsync("https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_win.zip"))
+            using (var s = await Http.GetStreamAsync("https://github.com/yt-dlp/yt-dlp/releases/latest/download/" + ZipName))
             using (var f = File.Create(zip))
                 await s.CopyToAsync(f);
             if (Directory.Exists(temp)) Directory.Delete(temp, true);
             System.IO.Compression.ZipFile.ExtractToDirectory(zip, temp);
-            if (!File.Exists(Path.Combine(temp, "yt-dlp.exe"))) throw new Exception("unexpected zip layout");
+            if (!File.Exists(Path.Combine(temp, ExeName))) throw new Exception("unexpected zip layout");
+            MakeRunnable(Path.Combine(temp, ExeName));
             if (Directory.Exists(FastDir)) Directory.Delete(FastDir, true);
             Directory.Move(temp, FastDir);
             try { File.Delete(SingleExe); } catch { } // replaced by the faster build
@@ -154,6 +160,12 @@ static class Dlp
             try { File.Delete(zip); } catch { }
             try { if (Directory.Exists(temp)) Directory.Delete(temp, true); } catch { }
         }
+    }
+
+    // Downloaded programs need the "can be run" permission on a Mac.
+    static void MakeRunnable(string path)
+    {
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, File.GetUnixFileMode(path) | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
     }
 
     public static async Task<string> RunAsync(string args, bool allowPartial = false)
@@ -566,7 +578,7 @@ class Spotify : IProvider
         await TokenAsync();
         return GrantedScopes.Contains("user-library-read") && GrantedScopes.Contains("user-follow-read");
     }
-    static readonly string Store = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GlassPlayer", "spotify-v3.bin");
+    static readonly string Store = Path.Combine(AppPaths.Roaming, "spotify-v3.bin");
 
     readonly string? id = Config.Get("SPOTIFY_CLIENT_ID");
     string? access, refresh; DateTime expires;
@@ -579,14 +591,14 @@ class Spotify : IProvider
     public bool? Premium;
     bool UseWeb;
     public Task<string> GetTokenAsync() => TokenAsync();
-    public bool SignedIn => refresh != null || File.Exists(Store);
+    public bool SignedIn => refresh != null || Secrets.Exists(Store);
 
     // ---- sign-in ----
     static string B64(byte[] b) => Convert.ToBase64String(b).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
     string? LoadRefresh()
     {
-        try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(Store), null, DataProtectionScope.CurrentUser)); }
+        try { return Secrets.Load(Store); }
         catch { return null; }
     }
 
@@ -615,8 +627,7 @@ class Spotify : IProvider
         if (r.TryGetProperty("refresh_token", out var rt))
         {
             refresh = rt.GetString();
-            Directory.CreateDirectory(Path.GetDirectoryName(Store)!);
-            File.WriteAllBytes(Store, ProtectedData.Protect(Encoding.UTF8.GetBytes(refresh!), null, DataProtectionScope.CurrentUser));
+            Secrets.Save(Store, refresh!);
         }
     }
 
@@ -848,7 +859,7 @@ class Spotify : IProvider
     {
         try
         {
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GlassPlayer");
+            var dir = AppPaths.Local;
             File.AppendAllText(Path.Combine(dir, "audio.log"), $"{DateTime.Now:HH:mm:ss} Spotify {message}\n");
         }
         catch { }
@@ -895,7 +906,7 @@ class Spotify : IProvider
     public void SignOut()
     {
         access = null; refresh = null; Premium = null;
-        try { File.Delete(Store); } catch { }
+        Secrets.Delete(Store);
     }
 
     public async Task<Profile?> ProfileAsync()
@@ -943,7 +954,7 @@ class Spotify : IProvider
             if (!AutoLaunch) break;
             await Task.Delay(1000);
         }
-        throw new Exception("No Spotify device found. Open the Spotify app on this PC, then try again.");
+        throw new Exception("No Spotify device found. Open the Spotify app on this computer, then try again.");
     }
 
     string? deviceId;
@@ -1033,7 +1044,7 @@ class Spotify : IProvider
             string? reason = e.TryGetProperty("restrictions", out var rs) && rs.TryGetProperty("reason", out var rr) ? rr.GetString() : null;
             try
             {
-                var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GlassPlayer");
+                var dir = AppPaths.Local;
                 File.AppendAllText(Path.Combine(dir, "audio.log"), $"{DateTime.Now:HH:mm:ss} Spotify track check {uri}: playable={playable} reason={reason ?? "-"} playableUri={playableUri}\n");
             }
             catch { }
@@ -1050,7 +1061,7 @@ class Spotify : IProvider
         try { body = await response.Content.ReadAsStringAsync(); } catch { }
         try
         {
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GlassPlayer");
+            var dir = AppPaths.Local;
             File.AppendAllText(Path.Combine(dir, "audio.log"), $"{DateTime.Now:HH:mm:ss} Spotify play refused (403): {body}\n");
         }
         catch { }
@@ -1124,7 +1135,7 @@ class LocalFiles : IProvider
         var parts = name.Split(" - ", 2);
         return parts.Length == 2
             ? new Track(path, parts[1].Trim(), parts[0].Trim(), null, null, "Local", path)
-            : new Track(path, name, "This PC", null, null, "Local", path);
+            : new Track(path, name, OperatingSystem.IsMacOS() ? "This Mac" : "This PC", null, null, "Local", path);
     }
 }
 

@@ -1,0 +1,666 @@
+<Window x:Class="GlassPlayer.MainWindow"
+        xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:GlassPlayer"
+        Title="GlassPlayer+" Width="880" Height="590" MinWidth="800" MinHeight="540"
+        Foreground="White" Background="#8C14141B" RequestedThemeVariant="Dark"
+        TransparencyLevelHint="AcrylicBlur, Blur" TransparencyBackgroundFallback="#FF1A1A22"
+        ExtendClientAreaToDecorationsHint="True" ExtendClientAreaTitleBarHeightHint="48">
+    <Grid>
+        <Grid x:Name="Ambient" IsHitTestVisible="False">
+            <!-- Cache the blurred backdrop so the blur isn't recomputed on every animation frame;
+                 it only re-renders when the artwork changes. -->
+            <Image x:Name="AmbientArtwork" Stretch="UniformToFill" Opacity=".28">
+                <Image.Effect>
+                    <BlurEffect Radius="24"/>
+                </Image.Effect>
+            </Image>
+        </Grid>
+
+        <!-- Full-screen backdrop: the cover, slightly blurred, with the song's music video (when
+             one exists) playing silently on top, then dimmed so the controls stay readable. -->
+        <Grid x:Name="FullscreenBackdrop" IsHitTestVisible="False" IsVisible="False" Opacity="0" Background="Black">
+            <Grid x:Name="FsArtLayer" ClipToBounds="True">
+                <Image x:Name="FsArt" Stretch="UniformToFill" Margin="-60">
+                    <Image.Effect>
+                        <BlurEffect Radius="22"/>
+                    </Image.Effect>
+                </Image>
+            </Grid>
+            <Image x:Name="FsVideo" Stretch="UniformToFill" Opacity="0"/>
+            <Border Background="#4D000000"/>
+            <Border>
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                        <GradientStop Color="#00000000" Offset=".45"/>
+                        <GradientStop Color="#B3000000" Offset="1"/>
+                    </LinearGradientBrush>
+                </Border.Background>
+            </Border>
+            <!-- Darkens the right half while full-screen lyrics are open, so the
+                 background-less lines stay readable over a busy video. -->
+            <Border x:Name="FsLyricsShade" Opacity="0">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
+                        <GradientStop Color="#00000000" Offset=".3"/>
+                        <GradientStop Color="#C2000000" Offset=".72"/>
+                        <GradientStop Color="#CC000000" Offset="1"/>
+                    </LinearGradientBrush>
+                </Border.Background>
+            </Border>
+        </Grid>
+
+        <Grid x:Name="Root" Opacity="0" RenderTransformOrigin="50%,50%">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="48"/>
+                <RowDefinition/>
+            </Grid.RowDefinitions>
+            <Grid.RenderTransform>
+                <ScaleTransform ScaleX="1" ScaleY="1"/>
+            </Grid.RenderTransform>
+
+            <!-- macOS draws its own close/minimise/zoom buttons; this strip moves the window. -->
+            <Border x:Name="DragStrip" Background="Transparent" PointerPressed="DragStrip_Pressed"/>
+            <Button x:Name="SettingsBtn" Classes="GlassIcon" Width="34" Height="34" FontSize="15" Content="{StaticResource IcSettings}" ToolTip.Tip="Settings" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,16,0" Click="Settings_Click"/>
+            <!-- Search source selector. Shown on the playlists home and search results (hidden
+                 inside a playlist or the queue, where it has no effect). -->
+            <Border x:Name="ProviderSelector" CornerRadius="18" Background="#14FFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1" Padding="3" HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="50%,50%">
+                <Border.RenderTransform>
+                    <ScaleTransform/>
+                </Border.RenderTransform>
+                <Grid>
+                    <Border x:Name="ProviderIndicator" CornerRadius="14" Background="#47FFFFFF" HorizontalAlignment="Left" Width="0" IsHitTestVisible="False">
+                        <Border.RenderTransform>
+                            <TranslateTransform/>
+                        </Border.RenderTransform>
+                    </Border>
+                    <StackPanel x:Name="ProviderPills" Orientation="Horizontal" SizeChanged="ProviderPills_SizeChanged">
+                        <RadioButton x:Name="SoundCloudBtn" Classes="Pill" Content="SoundCloud" Tag="SoundCloud" IsCheckedChanged="Provider_Checked" Click="Provider_Click" ToolTip.Tip="Search SoundCloud"/>
+                        <RadioButton x:Name="SpotifyBtn" Classes="Pill" Content="Spotify" Tag="Spotify" IsCheckedChanged="Provider_Checked" Click="Provider_Click" ToolTip.Tip="Search Spotify"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <Grid x:Name="MainGrid" Grid.Row="1" Margin="16,0,16,16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="350"/>
+                    <ColumnDefinition Width="16"/>
+                    <ColumnDefinition/>
+                </Grid.ColumnDefinitions>
+
+                <Grid x:Name="LibraryGlass" IsHitTestVisible="False">
+                    <Border Classes="GlassBackdrop"/>
+                </Grid>
+                <Border x:Name="LibraryPanel" Padding="16">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <Grid x:Name="PlaylistControls" Grid.Row="2" Margin="0,0,0,10" RenderTransformOrigin="50%,50%">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="BackBtn" Classes="Action" Padding="10,0,14,0" Margin="0,0,8,0" HorizontalAlignment="Left" Click="Back_Click" IsVisible="False">
+                                <StackPanel Orientation="Horizontal">
+                                    <local:Glyph Data="{StaticResource IcBack}" Width="11" Height="11" VerticalAlignment="Center" Margin="0,1,7,0"/>
+                                    <TextBlock x:Name="BackLabel" Text="Playlists" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <!-- Search grows out of its button into the free space, in place. -->
+                            <Grid x:Name="SearchHost" Grid.Column="1" SizeChanged="SearchHost_SizeChanged">
+                                <Border x:Name="SearchPill" Classes="SearchPillStyle" HorizontalAlignment="Left" Width="32" Height="32">
+                                    <Grid>
+                                        <Button x:Name="PlaylistSearchBtn" Classes="BareIcon" Width="30" Height="30" HorizontalAlignment="Left" Content="{StaticResource IcSearch}" Click="SearchPlaylist_Click" ToolTip.Tip="Search"/>
+                                        <TextBox x:Name="SearchBox" Classes="InlineSearch" PlaceholderText="Search" Margin="30,0,28,0" VerticalAlignment="Center"
+                                                 IsVisible="False" Opacity="0" KeyDown="Search_KeyDown" TextChanged="SearchBox_TextChanged"/>
+                                        <Button x:Name="SearchCloseBtn" Classes="BareIcon" Width="26" Height="26" FontSize="9" Margin="0,0,2,0" HorizontalAlignment="Right"
+                                                Content="{StaticResource IcClose}" IsVisible="False" Opacity="0" Click="SearchClose_Click" ToolTip.Tip="Close search (Esc)"/>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+                            <Button x:Name="QueueBtn" Grid.Column="2" Classes="Action" Padding="12,0" HorizontalAlignment="Right" Margin="8,0,0,0" Click="Queue_Click" ToolTip.Tip="View and manage your up-next queue">
+                                <StackPanel Orientation="Horizontal">
+                                    <local:Glyph Data="{StaticResource IcQueue}" Width="13" Height="13" VerticalAlignment="Center" Margin="0,1,7,0"/>
+                                    <TextBlock Text="Queue" VerticalAlignment="Center"/>
+                                    <Border x:Name="QueueBadge" IsVisible="False" Margin="7,0,-4,0" MinWidth="18" Height="18" CornerRadius="9" Background="#38FFFFFF" Padding="5,0" VerticalAlignment="Center">
+                                        <TextBlock x:Name="QueueCount" Text="0" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="ClearQueueBtn" Grid.Column="3" Classes="Action" Padding="12,0" Margin="8,0,0,0" Click="ClearQueue_Click" IsVisible="False" ToolTip.Tip="Remove all upcoming songs">
+                                <StackPanel Orientation="Horizontal">
+                                    <local:Glyph Data="{StaticResource IcTrash}" Width="12" Height="12" VerticalAlignment="Center" Margin="0,1,7,0"/>
+                                    <TextBlock Text="Clear" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                        <Grid Grid.Row="3" x:Name="ListScrollHost" ClipToBounds="True">
+                        <ListBox x:Name="List" Background="Transparent" Margin="0,0,-4,0" SelectionChanged="List_SelectionChanged" PointerMoved="List_PointerMoved"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListBox.RenderTransform><TranslateTransform/></ListBox.RenderTransform>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="local:LibraryRow">
+                                    <Grid ColumnDefinitions="46,*,Auto,Auto,Auto" Background="Transparent">
+                                        <Border Width="46" Height="46" CornerRadius="11" ClipToBounds="True" Background="#18FFFFFF">
+                                            <local:ArtImage Url="{Binding Art}" Stretch="UniformToFill"/>
+                                        </Border>
+                                        <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding Artist}" FontSize="12" Opacity=".6" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="2" Text="{Binding DurationText}" FontSize="12" Opacity=".5" VerticalAlignment="Center" Margin="10,0,2,0"/>
+                                        <Panel Grid.Column="3" IsVisible="{Binding Track, Converter={x:Static ObjectConverters.IsNotNull}}" Margin="4,0,0,0">
+                                            <Button Classes="QueueAdd" Content="{StaticResource IcAdd}" IsVisible="{Binding !IsQueued}" ToolTip.Tip="Add to queue • ⌘-click to play next" Focusable="False" Click="QueueAdd_Click"/>
+                                            <Button Classes="QueueAdd" Content="{StaticResource IcRemove}" IsVisible="{Binding IsQueued}" ToolTip.Tip="Remove from queue" Focusable="False" Click="QueueAdd_Click"/>
+                                        </Panel>
+                                        <Button Grid.Column="4" Classes="QueueAdd" Content="{StaticResource IcEdit}" IsVisible="{Binding IsEditablePlaylist}" Margin="2,0,0,0" ToolTip.Tip="Customize playlist" Focusable="False" Click="PlaylistEdit_Click"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        </Grid>
+                        <TextBlock x:Name="Status" Grid.Row="4" Text="Search for a song or artist." Opacity=".6" TextWrapping="Wrap" Margin="4,8,4,0"/>
+                    </Grid>
+                </Border>
+
+                <Grid x:Name="PlayerPanel" Grid.Column="2" IsVisible="False" Opacity="0" SizeChanged="PlayerPanel_SizeChanged">
+                    <Grid x:Name="PlayerGlass" IsHitTestVisible="False">
+                        <Border Classes="GlassBackdrop"/>
+                    </Grid>
+                    <Border x:Name="PlayerContentHost" Padding="28,14">
+                    <!-- Windowed: everything stacked and centred. Full screen: the stage row
+                         takes the free space (cover centred) and the controls sit at the bottom. -->
+                    <Grid x:Name="PlayerLayout" VerticalAlignment="Center" MaxWidth="420">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <!-- "Stage": the cover + title, or the lyrics card in the same footprint,
+                             so the controls below never move when lyrics open. -->
+                        <Grid x:Name="Stage" VerticalAlignment="Center" SizeChanged="Stage_SizeChanged">
+                        <Grid.RenderTransform>
+                            <!-- Full screen: drops the stage into the true centre when the controls hide. -->
+                            <TranslateTransform/>
+                        </Grid.RenderTransform>
+                        <StackPanel x:Name="NowPlayingStack" VerticalAlignment="Center" SizeChanged="NowPlayingStack_SizeChanged">
+                        <StackPanel.RenderTransform>
+                            <!-- Full screen + lyrics: the cover slides into the left half. -->
+                            <TranslateTransform/>
+                        </StackPanel.RenderTransform>
+                        <Border x:Name="ArtBox" Width="244" Height="244" CornerRadius="28" Margin="0,0,0,12" RenderTransformOrigin="50%,50%">
+                            <Border.Background>
+                                <ImageBrush Stretch="UniformToFill"/>
+                            </Border.Background>
+                            <Border.RenderTransform>
+                                <ScaleTransform ScaleX=".88" ScaleY=".88"/>
+                            </Border.RenderTransform>
+                        </Border>
+                        <TextBlock x:Name="TitleText" Text="Nothing playing" FontSize="24" FontWeight="SemiBold" TextAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="ArtistText" Text="Pick a track from the list" FontSize="15" Opacity=".6" TextAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,2,0,12"/>
+                        </StackPanel>
+
+                        <!-- Spotify-style lyrics card: tinted from the cover, big bold lines,
+                             the current line lit up and kept in view. Click a line to jump. -->
+                        <Border x:Name="LyricsView" IsVisible="False" Opacity="0" VerticalAlignment="Top"
+                                CornerRadius="24" ClipToBounds="True" RenderTransformOrigin="50%,50%">
+                            <Border.Background>
+                                <SolidColorBrush Color="#FF4A4A57"/>
+                            </Border.Background>
+                            <Border.RenderTransform>
+                                <ScaleTransform ScaleX=".94" ScaleY=".94"/>
+                            </Border.RenderTransform>
+                            <Grid>
+                                <ScrollViewer x:Name="LyricsScroll" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled"
+                                              Focusable="False" PointerWheelChanged="LyricsScroll_Wheel">
+                                    <ScrollViewer.OpacityMask>
+                                        <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                                            <GradientStop Color="#00000000" Offset="0"/>
+                                            <GradientStop Color="Black" Offset=".1"/>
+                                            <GradientStop Color="Black" Offset=".86"/>
+                                            <GradientStop Color="#00000000" Offset="1"/>
+                                        </LinearGradientBrush>
+                                    </ScrollViewer.OpacityMask>
+                                    <StackPanel x:Name="LyricsLines" Margin="24,40,24,160"/>
+                                </ScrollViewer>
+                                <TextBlock x:Name="LyricsMessage" FontSize="17" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" Margin="28,0" Opacity=".85" IsVisible="False"/>
+                            </Grid>
+                        </Border>
+                        </Grid>
+                        <StackPanel x:Name="PlayerControls" Grid.Row="1" RenderTransformOrigin="50%,100%">
+                        <Slider x:Name="Seek" Classes="Seek" Minimum="0" Maximum="1" ValueChanged="Seek_ValueChanged" Focusable="False"/>
+                        <Grid Margin="0,0,0,6">
+                            <TextBlock x:Name="Cur" Text="0:00" FontSize="12" Opacity=".6"/>
+                            <TextBlock x:Name="Dur" Text="0:00" FontSize="12" Opacity=".6" HorizontalAlignment="Right"/>
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                            <Button Classes="Round" Width="44" Height="44" FontSize="18" Content="{StaticResource IcPrev}" Click="Prev_Click"/>
+                            <Button x:Name="PlayBtn" Classes="PlayCircle" Width="52" Height="52" FontSize="20" Content="{StaticResource IcPlay}" Margin="16,0" Click="PlayPause_Click"/>
+                            <Button Classes="Round" Width="44" Height="44" FontSize="18" Content="{StaticResource IcNext}" Click="Next_Click"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
+                            <Button x:Name="ShuffleBtn" Classes="GlassIcon" Width="40" Height="32" FontSize="14" Content="{StaticResource IcShuffle}" ToolTip.Tip="Shuffle is off (⌘S)" Click="Shuffle_Click"/>
+                            <Button x:Name="RepeatBtn" Classes="GlassIcon" Width="40" Height="32" FontSize="14" Content="{StaticResource IcRepeat}" ToolTip.Tip="Repeat is off (R)" Margin="8,0,0,0" Click="Repeat_Click"/>
+                            <Button x:Name="LyricsBtn" Classes="GlassIcon" Width="40" Height="32" FontSize="14" Content="{StaticResource IcMic}" ToolTip.Tip="Show lyrics (L)" Margin="8,0,0,0" Click="Lyrics_Click"/>
+                            <Button x:Name="FullscreenBtn" Classes="GlassIcon" Width="40" Height="32" FontSize="13" Content="{StaticResource IcFullscreen}" ToolTip.Tip="Full screen (F)" Margin="8,0,0,0" Click="Fullscreen_Click"/>
+                            <Button x:Name="MiniBtn" Classes="GlassIcon" Width="40" Height="32" FontSize="13" Content="{StaticResource IcMini}" ToolTip.Tip="Mini player (M)" Margin="8,0,0,0" Click="Mini_Click"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,5,0,0">
+                            <local:Glyph Data="{StaticResource IcVolume}" Width="14" Height="14" Opacity=".6" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                            <Slider x:Name="Volume" Classes="Seek" Width="120" Minimum="0" Maximum="1" Value=".8" ValueChanged="Volume_ValueChanged"/>
+                        </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                    </Border>
+                </Grid>
+            </Grid>
+        </Grid>
+        <Grid x:Name="Overlay" Margin="0,48,0,0" IsVisible="False">
+            <Border x:Name="Dim" Background="#59000000" Opacity="0" PointerPressed="Dim_Click"/>
+            <Border x:Name="Sheet" Classes="Glass" Background="#EB1C1C24" Margin="16,0,16,16" Padding="0" Opacity="0" RenderTransformOrigin="50%,50%">
+                <Border.RenderTransform>
+                    <ScaleTransform ScaleX=".94" ScaleY=".94"/>
+                </Border.RenderTransform>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="200"/>
+                        <ColumnDefinition/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Sidebar: jumps (with a glide) to each section; follows as you scroll. -->
+                    <Border CornerRadius="28,0,0,28" Background="#0AFFFFFF" BorderBrush="#12FFFFFF" BorderThickness="0,0,1,0" Padding="14,22,14,18">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="Settings" FontSize="22" FontWeight="SemiBold" Margin="8,0,0,18"/>
+                            <TextBlock DockPanel.Dock="Bottom" x:Name="SettingsVersion" Text="GlassPlayer+" FontSize="11" Opacity=".4" Margin="10,0,0,0"/>
+                            <StackPanel x:Name="SettingsNav">
+                                <RadioButton Classes="NavItem" Tag="{StaticResource IcPerson}" Content="Accounts" CommandParameter="SecAccounts" Click="SettingsNav_Click" IsChecked="True"/>
+                                <RadioButton Classes="NavItem" Tag="{StaticResource IcSync}" Content="Library &amp; Sync" CommandParameter="SecLibrary" Click="SettingsNav_Click"/>
+                                <RadioButton Classes="NavItem" Tag="{StaticResource IcPlay}" Content="Playback" CommandParameter="SecPlayback" Click="SettingsNav_Click"/>
+                                <RadioButton Classes="NavItem" Tag="{StaticResource IcFullscreen}" Content="Full screen" CommandParameter="SecFullscreen" Click="SettingsNav_Click"/>
+                                <RadioButton Classes="NavItem" Tag="{StaticResource IcPalette}" Content="Appearance" CommandParameter="SecAppearance" Click="SettingsNav_Click"/>
+                                <RadioButton Classes="NavItem" Tag="{StaticResource IcStorage}" Content="Storage" CommandParameter="SecStorage" Click="SettingsNav_Click"/>
+                                <RadioButton Classes="NavItem" Tag="{StaticResource IcInfo}" Content="About" CommandParameter="SecAbout" Click="SettingsNav_Click"/>
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+
+                    <Grid Grid.Column="1">
+                        <ScrollViewer x:Name="SettingsScroll" VerticalScrollBarVisibility="Hidden" ScrollChanged="SettingsScroll_ScrollChanged">
+                            <ScrollViewer.OpacityMask>
+                                <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                                    <GradientStop Color="#00000000" Offset="0"/>
+                                    <GradientStop Color="Black" Offset=".04"/>
+                                    <GradientStop Color="Black" Offset=".95"/>
+                                    <GradientStop Color="#00000000" Offset="1"/>
+                                </LinearGradientBrush>
+                            </ScrollViewer.OpacityMask>
+                            <StackPanel x:Name="SettingsSections" Margin="28,22,28,40" MaxWidth="560" HorizontalAlignment="Left">
+
+                                <!-- ===== Accounts ===== -->
+                                <StackPanel x:Name="SecAccounts">
+                                    <TextBlock Classes="SectionTitle" Text="Accounts"/>
+                                    <TextBlock Classes="SectionHint" Text="Services GlassPlayer+ plays from."/>
+                                    <Border Classes="SettingsCard">
+                                        <StackPanel>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <Grid Width="44" Height="44">
+                                                    <Border CornerRadius="22" Background="#331DB954"/>
+                                                    <Border CornerRadius="22" ClipToBounds="True"><local:ArtImage x:Name="AvatarImage" Stretch="UniformToFill"/></Border>
+                                                    <TextBlock x:Name="AvatarInitial" Text="S" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </Grid>
+                                                <StackPanel Grid.Column="1" Margin="14,0" VerticalAlignment="Center">
+                                                    <TextBlock x:Name="SpotifyName" Classes="RowTitle" Text="Spotify"/>
+                                                    <TextBlock x:Name="SpotifyDetail" Classes="RowHint" Text=""/>
+                                                </StackPanel>
+                                                <Button x:Name="SpotifyAction" Grid.Column="2" Classes="Action" Content="Connect" VerticalAlignment="Center" Click="SpotifyAction_Click"/>
+                                            </Grid>
+                                            <Border Classes="RowDivider"/>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <Grid Width="44" Height="44">
+                                                    <Border CornerRadius="22" Background="#40FF5500"/>
+                                                    <Border CornerRadius="22" ClipToBounds="True"><local:ArtImage x:Name="ScAvatarImage" Stretch="UniformToFill"/></Border>
+                                                    <TextBlock x:Name="ScAvatarInitial" Text="S" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </Grid>
+                                                <StackPanel Grid.Column="1" Margin="14,0" VerticalAlignment="Center">
+                                                    <TextBlock x:Name="ScName" Classes="RowTitle" Text="SoundCloud"/>
+                                                    <TextBlock x:Name="ScDetail" Classes="RowHint" Text=""/>
+                                                </StackPanel>
+                                                <Button x:Name="SoundCloudAction" Grid.Column="2" Classes="Action" Content="Connect" VerticalAlignment="Center" Click="SoundCloudAction_Click"/>
+                                            </Grid>
+                                            <Border Classes="RowDivider"/>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                                <Grid Width="44" Height="44">
+                                                    <Border CornerRadius="22" Background="#40FF0033"/>
+                                                    <local:Glyph Data="{StaticResource IcPlay}" Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </Grid>
+                                                <StackPanel Grid.Column="1" Margin="14,0" VerticalAlignment="Center">
+                                                    <TextBlock Classes="RowTitle" Text="YouTube Music"/>
+                                                    <TextBlock x:Name="SoundCloudDetail" Classes="RowHint"/>
+                                                </StackPanel>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+
+                                <!-- ===== Library & Sync ===== -->
+                                <StackPanel x:Name="SecLibrary" Margin="0,34,0,0">
+                                    <TextBlock Classes="SectionTitle" Text="Library &amp; Sync"/>
+                                    <TextBlock Classes="SectionHint" Text="Keep imported playlists up to date, or add new music."/>
+                                    <Border Classes="SettingsCard">
+                                        <StackPanel>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                                    <TextBlock Classes="RowTitle" Text="SoundCloud playlists"/>
+                                                    <TextBlock x:Name="ScSyncStatus" Classes="RowHint" Text="Your Likes and library playlists."/>
+                                                </StackPanel>
+                                                <Button x:Name="ScSyncBtn" Grid.Column="1" Classes="Action" VerticalAlignment="Center" Click="SoundCloudSync_Click">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <local:Glyph Data="{StaticResource IcSync}" Width="12" Height="12" VerticalAlignment="Center" Margin="0,1,7,0"/>
+                                                        <TextBlock Text="Sync SoundCloud" VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </Button>
+                                            </Grid>
+                                            <Border Classes="RowDivider"/>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                                    <TextBlock Classes="RowTitle" Text="Spotify playlists"/>
+                                                    <TextBlock x:Name="SettingsSyncStatus" Classes="RowHint" Text="Playlists you imported from Spotify."/>
+                                                </StackPanel>
+                                                <Button x:Name="SettingsSyncBtn" Grid.Column="1" Classes="Action" VerticalAlignment="Center" Click="SpotifySync_Click">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <local:Glyph Data="{StaticResource IcSync}" Width="12" Height="12" VerticalAlignment="Center" Margin="0,1,7,0"/>
+                                                        <TextBlock Text="Sync Spotify" VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </Button>
+                                            </Grid>
+                                            <Border Classes="RowDivider"/>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                                    <TextBlock Classes="RowTitle" Text="Sync on startup"/>
+                                                    <TextBlock Classes="RowHint" Text="Refresh both services' playlists each time GlassPlayer+ opens"/>
+                                                </StackPanel>
+                                                <ToggleButton x:Name="AutoSyncToggle" Grid.Column="1" Tag="AutoSync" Classes="Switch" VerticalAlignment="Center" Click="Setting_Click"/>
+                                            </Grid>
+                                            <Border Classes="RowDivider"/>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                                    <TextBlock Classes="RowTitle" Text="Import music or a playlist"/>
+                                                    <TextBlock Classes="RowHint" Text="Add audio files from this Mac, or paste a Spotify, SoundCloud or YouTube link"/>
+                                                </StackPanel>
+                                                <Button Grid.Column="1" Classes="Action" Content="Import…" VerticalAlignment="Center" Click="SettingsImport_Click"/>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+
+                                <!-- ===== Playback ===== -->
+                                <StackPanel x:Name="SecPlayback" Margin="0,34,0,0">
+                                    <TextBlock Classes="SectionTitle" Text="Playback"/>
+                                    <TextBlock Classes="SectionHint" Text="How songs start, continue and remember where you were."/>
+                                    <Border Classes="SettingsCard">
+                                        <StackPanel>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                                    <TextBlock Classes="RowTitle" Text="Autoplay next song"/>
+                                                    <TextBlock Classes="RowHint" Text="Move on to the next song when one ends"/>
+                                                </StackPanel>
+                                                <ToggleButton x:Name="AutoplayToggle" Grid.Column="1" Tag="Autoplay" Classes="Switch" VerticalAlignment="Center" Click="Setting_Click"/>
+                                            </Grid>
+                                            <Border Classes="RowDivider"/>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                                    <TextBlock Classes="RowTitle" Text="Crossfade"/>
+                                                    <TextBlock Classes="RowHint" Text="Blend the end of each song into the next one"/>
+                                                </StackPanel>
+                                                <Border Grid.Column="1" CornerRadius="15" Background="#14FFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1" Padding="2" VerticalAlignment="Center">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <RadioButton x:Name="Crossfade0" Classes="Segment" GroupName="Crossfade" Content="Off" Tag="0" IsCheckedChanged="Crossfade_Checked"/>
+                                                        <RadioButton x:Name="Crossfade3" Classes="Segment" GroupName="Crossfade" Content="3 s" Tag="3" IsCheckedChanged="Crossfade_Checked"/>
+                                                        <RadioButton x:Name="Crossfade6" Classes="Segment" GroupName="Crossfade" Content="6 s" Tag="6" IsCheckedChanged="Crossfade_Checked"/>
+                                                        <RadioButton x:Name="Crossfade9" Classes="Segment" GroupName="Crossfade" Content="9 s" Tag="9" IsCheckedChanged="Crossfade_Checked"/>
+                                                        <RadioButton x:Name="Crossfade12" Classes="Segment" GroupName="Crossfade" Content="12 s" Tag="12" IsCheckedChanged="Crossfade_Checked"/>
+                                                    </StackPanel>
+                                                </Border>
+                                            </Grid>
+                                            <Border Classes="RowDivider"/>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                                    <TextBlock Classes="RowTitle" Text="Resume where you left off"/>
+                                                    <TextBlock Classes="RowHint" Text="Keep your queue, and let your keyboard's play key pick up your last song where it stopped"/>
+                                                </StackPanel>
+                                                <ToggleButton x:Name="ResumeToggle" Grid.Column="1" Tag="Resume" Classes="Switch" VerticalAlignment="Center" Click="Setting_Click"/>
+                                            </Grid>
+                                            <Border Classes="RowDivider"/>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                                    <TextBlock Classes="RowTitle" Text="Remember volume"/>
+                                                    <TextBlock Classes="RowHint" Text="Start at the level you left it on"/>
+                                                </StackPanel>
+                                                <ToggleButton x:Name="VolumeToggle" Grid.Column="1" Tag="Volume" Classes="Switch" VerticalAlignment="Center" Click="Setting_Click"/>
+                                            </Grid>
+                                            <Border Classes="RowDivider"/>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                                    <TextBlock Classes="RowTitle" Text="Open the Spotify app automatically"/>
+                                                    <TextBlock Classes="RowHint" Text="On a Mac, Premium songs play through the Spotify app, controlled from here"/>
+                                                </StackPanel>
+                                                <ToggleButton x:Name="LaunchToggle" Grid.Column="1" Tag="Launch" Classes="Switch" VerticalAlignment="Center" Click="Setting_Click"/>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+
+                                <!-- ===== Full screen ===== -->
+                                <StackPanel x:Name="SecFullscreen" Margin="0,34,0,0">
+                                    <TextBlock Classes="SectionTitle" Text="Full screen"/>
+                                    <TextBlock Classes="SectionHint" Text="The big cover view (press F)."/>
+                                    <Border Classes="SettingsCard">
+                                        <StackPanel>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                                    <TextBlock Classes="RowTitle" Text="Music videos"/>
+                                                    <TextBlock Classes="RowHint" Text="Play the song's official music video silently in the background, when one exists"/>
+                                                </StackPanel>
+                                                <ToggleButton x:Name="VideosToggle" Grid.Column="1" Tag="Videos" Classes="Switch" VerticalAlignment="Center" Click="Setting_Click"/>
+                                            </Grid>
+                                            <Border Classes="RowDivider"/>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                                    <TextBlock Classes="RowTitle" Text="Video quality"/>
+                                                    <TextBlock Classes="RowHint" Text="480p loads about twice as fast; 720p looks sharper"/>
+                                                </StackPanel>
+                                                <Border Grid.Column="1" CornerRadius="15" Background="#14FFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1" Padding="2" VerticalAlignment="Center">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <RadioButton x:Name="Quality480" Classes="Segment" GroupName="VideoQuality" Content="480p" Tag="480" IsCheckedChanged="Quality_Checked"/>
+                                                        <RadioButton x:Name="Quality720" Classes="Segment" GroupName="VideoQuality" Content="720p" Tag="720" IsCheckedChanged="Quality_Checked"/>
+                                                    </StackPanel>
+                                                </Border>
+                                            </Grid>
+                                            <Border Classes="RowDivider"/>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                                    <TextBlock Classes="RowTitle" Text="Hide controls when idle"/>
+                                                    <TextBlock Classes="RowHint" Text="Fade the controls and cursor after 3 still seconds; move the mouse to bring them back"/>
+                                                </StackPanel>
+                                                <ToggleButton x:Name="AutoHideToggle" Grid.Column="1" Tag="AutoHide" Classes="Switch" VerticalAlignment="Center" Click="Setting_Click"/>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+
+                                <!-- ===== Appearance ===== -->
+                                <StackPanel x:Name="SecAppearance" Margin="0,34,0,0">
+                                    <TextBlock Classes="SectionTitle" Text="Appearance"/>
+                                    <TextBlock Classes="SectionHint" Text="How the window looks."/>
+                                    <Border Classes="SettingsCard">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                            <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                                <TextBlock Classes="RowTitle" Text="Ambient glow"/>
+                                                <TextBlock Classes="RowHint" Text="Blend the current cover into the background with a soft glass blur"/>
+                                            </StackPanel>
+                                            <ToggleButton x:Name="GlowToggle" Grid.Column="1" Tag="Glow" Classes="Switch" VerticalAlignment="Center" Click="Setting_Click"/>
+                                        </Grid>
+                                    </Border>
+                                </StackPanel>
+
+                                <!-- ===== Storage ===== -->
+                                <StackPanel x:Name="SecStorage" Margin="0,34,0,0">
+                                    <TextBlock Classes="SectionTitle" Text="Storage"/>
+                                    <TextBlock Classes="SectionHint" Text="Songs and videos are kept for a few days so replays start instantly."/>
+                                    <Border Classes="SettingsCard">
+                                        <StackPanel>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                                    <TextBlock Classes="RowTitle" Text="Cache"/>
+                                                    <TextBlock x:Name="CacheSizeText" Classes="RowHint" Text="Calculating…"/>
+                                                </StackPanel>
+                                                <Button x:Name="ClearCacheBtn" Grid.Column="1" Classes="Action" Content="Clear cache" VerticalAlignment="Center" Click="ClearCache_Click"/>
+                                            </Grid>
+                                            <Border Classes="RowDivider"/>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                                    <TextBlock Classes="RowTitle" Text="Data folder"/>
+                                                    <TextBlock Classes="RowHint" Text="Playlists, logs and settings live here"/>
+                                                </StackPanel>
+                                                <Button Grid.Column="1" Classes="Action" Content="Open folder" VerticalAlignment="Center" Click="OpenDataFolder_Click"/>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+
+                                <!-- ===== About ===== -->
+                                <StackPanel x:Name="SecAbout" Margin="0,34,0,0">
+                                    <TextBlock Classes="SectionTitle" Text="About"/>
+                                    <Border Classes="SettingsCard">
+                                        <StackPanel>
+                                            <TextBlock x:Name="AboutVersion" Text="GlassPlayer+" FontSize="16" FontWeight="SemiBold"/>
+                                            <TextBlock Classes="RowHint" Margin="0,6,0,0" Text="Heavily inspired by Jonzu00's GlassPlayer · Improved by audammars"/>
+                                            <TextBlock Classes="RowHint" Text="Free and open source under the GPL-3.0 license."/>
+                                            <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                                                <Button Classes="Action" Content="GitHub page" Tag="https://github.com/audammars/GlassPlayer-Plus" Click="OpenLink_Click"/>
+                                                <Button Classes="Action" Content="Check for updates" Margin="8,0,0,0" Tag="https://github.com/audammars/GlassPlayer-Plus/releases" Click="OpenLink_Click"/>
+                                                <Button Classes="Action" Content="Original project" Margin="8,0,0,0" Tag="https://github.com/Jonzu00/GlassPlayer" Click="OpenLink_Click"/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </StackPanel>
+                        </ScrollViewer>
+                        <Button Classes="GlassIcon" Width="32" Height="32" FontSize="11" Content="{StaticResource IcClose}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,18,18,0" ToolTip.Tip="Close (Esc)" Click="CloseSettings_Click"/>
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+        <Grid x:Name="ImportOverlay" Margin="0,48,0,0" IsVisible="False">
+            <Border Background="#59000000" PointerPressed="ImportDim_Click"/>
+            <Border x:Name="ImportCard" Classes="Glass" Background="#E61E1E28" Width="500" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="28,24" Opacity="0" RenderTransformOrigin="50%,50%">
+                <Border.RenderTransform>
+                    <ScaleTransform ScaleX=".94" ScaleY=".94"/>
+                </Border.RenderTransform>
+                <StackPanel>
+                    <TextBlock Text="Import" FontSize="24" FontWeight="SemiBold"/>
+                    <TextBlock Text="Paste a playlist or song link from YouTube, YouTube Music, SoundCloud or Spotify, or pick audio files from this Mac." FontSize="13" Opacity=".6" TextWrapping="Wrap" Margin="0,6,0,14"/>
+                    <TextBox x:Name="ImportBox" Classes="Search" PlaceholderText="Paste a link" KeyDown="Import_KeyDown"/>
+                    <Grid Margin="0,14,0,0">
+                        <Button Classes="Action" Content="Choose files…" HorizontalAlignment="Left" Click="ImportFiles_Click"/>
+                        <Button x:Name="ImportGo" Classes="Action" Content="Import link" HorizontalAlignment="Right" Click="ImportGo_Click"/>
+                    </Grid>
+                    <TextBlock x:Name="ImportStatus" FontSize="12" Opacity=".75" TextWrapping="Wrap" Margin="0,12,0,0"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+        <Grid x:Name="PlaylistEditorOverlay" ZIndex="90" Margin="0,48,0,0" IsVisible="False">
+            <Border Background="#59000000" PointerPressed="PlaylistEditorDim_Click"/>
+            <Border x:Name="PlaylistEditorCard" Classes="Glass" Background="#E61E1E28" Width="460" MaxHeight="520" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="24" Opacity="0" RenderTransformOrigin="50%,50%">
+                <Border.RenderTransform>
+                    <ScaleTransform ScaleX=".96" ScaleY=".96"/>
+                </Border.RenderTransform>
+                <StackPanel>
+                    <Grid Margin="0,0,0,16">
+                        <StackPanel>
+                            <TextBlock Text="Customize playlist" FontSize="21" FontWeight="SemiBold"/>
+                            <TextBlock Text="Make it yours. Changes stay in your library." FontSize="12" Opacity=".58" Margin="0,4,0,0"/>
+                        </StackPanel>
+                        <Button Classes="Round" Width="32" Height="32" FontSize="12" Content="{StaticResource IcClose}" HorizontalAlignment="Right" VerticalAlignment="Top" Click="PlaylistEditorClose_Click" ToolTip.Tip="Close"/>
+                    </Grid>
+                    <Grid Margin="0,0,0,16">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="104"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                        <Border Width="92" Height="92" CornerRadius="18" Background="#18FFFFFF" BorderBrush="#30FFFFFF" BorderThickness="1" ClipToBounds="True" HorizontalAlignment="Left">
+                            <local:ArtImage x:Name="PlaylistEditorPreview" Stretch="UniformToFill"/>
+                        </Border>
+                        <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="Playlist cover" FontSize="14" FontWeight="SemiBold"/>
+                            <TextBlock x:Name="PlaylistEditorCoverStatus" Text="Use the first song's cover or choose your own image." FontSize="12" Opacity=".58" TextWrapping="Wrap" Margin="0,4,0,10"/>
+                            <StackPanel Orientation="Horizontal">
+                                <Button Classes="Action" Content="Choose image…" Padding="12,6" Click="PlaylistEditorChooseCover_Click"/>
+                                <Button Classes="Round" Width="32" Height="30" FontSize="12" Content="{StaticResource IcClose}" Margin="6,0,0,0" ToolTip.Tip="Reset to default cover" Click="PlaylistEditorResetCover_Click"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                    <TextBlock Text="Playlist name" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                    <TextBox x:Name="PlaylistEditorName" Classes="Search" PlaceholderText="Playlist name" MaxLength="80"/>
+                    <TextBlock x:Name="PlaylistEditorStatus" FontSize="12" Opacity=".7" TextWrapping="Wrap" Margin="0,8,0,0" MinHeight="16"/>
+                    <Grid Margin="0,20,0,0">
+                        <Button x:Name="PlaylistEditorDeleteButton" Classes="Action" Content="Delete playlist" HorizontalAlignment="Left" Padding="13,7" Click="PlaylistEditorDelete_Click"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button Classes="Action" Content="Cancel" Padding="12,7" Margin="0,0,8,0" Click="PlaylistEditorClose_Click"/>
+                            <Button x:Name="PlaylistEditorSave" Classes="Action" Content="Save changes" Padding="16,7" Click="PlaylistEditorSave_Click"/>
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </Grid>
+        <!-- Yes/no questions. -->
+        <Grid x:Name="ConfirmOverlay" ZIndex="95" IsVisible="False">
+            <Border Background="#80000000"/>
+            <Border Classes="Glass" Background="#F21E1E28" Width="420" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="24">
+                <StackPanel>
+                    <TextBlock x:Name="ConfirmTitle" FontSize="19" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="ConfirmText" FontSize="13" Opacity=".7" TextWrapping="Wrap" Margin="0,8,0,18"/>
+                    <StackPanel x:Name="ConfirmButtons" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+        <!-- Toast: rises in with a soft spring, drops away when done. -->
+        <Border x:Name="QueueToast" ZIndex="100" IsVisible="False" Opacity="0" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,28"
+                Padding="6,6,18,6" CornerRadius="22" Background="#F2202027" BorderBrush="#2EFFFFFF" BorderThickness="1" IsHitTestVisible="False" RenderTransformOrigin="50%,100%">
+            <Border.RenderTransform>
+                <TransformGroup>
+                    <ScaleTransform/>
+                    <TranslateTransform/>
+                </TransformGroup>
+            </Border.RenderTransform>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Border Width="28" Height="28" CornerRadius="14" Background="#F7FFFFFF" Margin="0,0,11,0">
+                    <local:Glyph Data="{StaticResource IcCheck}" Width="12" Height="12" TextElement.Foreground="#FF141418" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <TextBlock x:Name="QueueToastText" Text="Added to queue" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

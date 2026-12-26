@@ -1,6 +1,6 @@
 # GlassPlayer+
 
-A music player for Windows with a frosted-glass look. Play Spotify, SoundCloud, YouTube Music and your own music files from one smooth, minimal app.
+A music player for Windows and Mac with a frosted-glass look. Play Spotify, SoundCloud, YouTube Music and your own music files from one smooth, minimal app.
 
 **Heavily inspired by** [Jonzu00](https://github.com/Jonzu00) ([original GlassPlayer](https://github.com/Jonzu00/GlassPlayer))
 
@@ -35,7 +35,22 @@ A music player for Windows with a frosted-glass look. Play Spotify, SoundCloud, 
 | M | Mini player |
 | Esc | Close lyrics / full screen / search |
 
+On a Mac, use ⌘ instead of Ctrl.
+
 ## Download
+
+### Mac
+
+Needs macOS 14 (Sonoma) or newer. From the [Releases](../../releases) page, download the file for your Mac (Apple menu → About This Mac shows which chip you have):
+
+- **Apple silicon** (M1 or newer): `GlassPlayer-…-mac-apple-silicon.dmg`
+- **Intel**: `GlassPlayer-…-mac-intel.dmg`
+
+Open it and drag **GlassPlayer+** into **Applications**. The app isn't signed with a paid Apple developer account, so macOS blocks it the first time: open it once, then go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. Nothing else needs installing.
+
+Differences from the Windows app: Spotify Premium songs play through the Spotify desktop app, which must be installed, rather than inside GlassPlayer+. Sign-ins are kept in your Mac's Keychain.
+
+### Windows
 
 Get the latest version from the [Releases](../../releases) page: download the zip, extract it anywhere and run `GlassPlayer.exe`.
 
@@ -43,9 +58,9 @@ GlassPlayer needs the free [.NET 8 Desktop Runtime](https://dotnet.microsoft.com
 
 ## Spotify
 
-Open **Settings → Accounts → Connect** and log in with your Spotify account. That's it: GlassPlayer+ brings in **all your playlists**, your **Liked Songs** and the **artists you follow**, and keeps them in sync. Playing Spotify songs needs **Spotify Premium**.
+Open **Settings → Accounts → Connect** and log in with your Spotify account. That's it: GlassPlayer+ brings in **all your playlists**, your **Liked Songs** and the **artists you follow**, and keeps them in sync. With **Spotify Premium**, songs play from Spotify. On a **free** account, GlassPlayer+ plays the same songs from SoundCloud or YouTube Music instead.
 
-GlassPlayer+'s Spotify connection is in Spotify's developer mode, which only lets accounts the app's owner has added sign in (up to 25). If sign-in says your account isn't allowed yet, ask [audammars](https://github.com/audammars) to add the email of your Spotify account.
+GlassPlayer+'s Spotify connection is in Spotify's developer mode, which only lets accounts the app's owner has added sign in (up to 5). If sign-in says your account isn't allowed yet, ask [audammars](https://github.com/audammars) to add the email of your Spotify account. Spotify also requires the owner of a developer-mode app to have Premium.
 
 <details>
 <summary>Use your own Spotify app instead (optional)</summary>
@@ -53,7 +68,7 @@ GlassPlayer+'s Spotify connection is in Spotify's developer mode, which only let
 1. Go to the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), log in and create an app.
 2. Add this Redirect URI to the app: `http://127.0.0.1:5543/callback`
 3. Tick **Web API** and **Web Playback SDK**, then save, and copy the app's **Client ID**.
-4. Create `%AppData%\GlassPlayer\config.json` (paste that path into File Explorer's address bar) with:
+4. Create `%AppData%\GlassPlayer\config.json` (paste that path into File Explorer's address bar; on a Mac: `~/Library/Application Support/GlassPlayer/config.json`) with:
 
    ```json
    {
@@ -80,6 +95,10 @@ dotnet run
 ```
 
 GlassPlayer downloads [yt-dlp](https://github.com/yt-dlp/yt-dlp) into `%LocalAppData%\GlassPlayer\tools` the first time it needs it (YouTube Music playback, music videos).
+
+### Mac
+
+The Mac app is in `GlassPlayer.Mac` and shares its music code with the Windows app. On a Mac with the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), `GlassPlayer.Mac/build-mac.sh` makes the `.dmg`. It bundles [VLC](https://www.videolan.org)'s audio engine (GPL). `dotnet run` in that folder also works on Windows, for trying changes without a Mac.
 
 ## What's new in GlassPlayer+
 

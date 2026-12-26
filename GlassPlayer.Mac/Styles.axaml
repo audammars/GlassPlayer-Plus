@@ -1,0 +1,188 @@
+<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:GlassPlayer">
+    <!-- The frosted-glass look, matching the Windows app's styles. -->
+    <Style Selector="Border.Glass, Border.GlassBackdrop">
+        <Setter Property="CornerRadius" Value="28"/>
+        <Setter Property="Background"><LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%"><GradientStop Color="#2CFFFFFF" Offset="0"/><GradientStop Color="#0AFFFFFF" Offset="1"/></LinearGradientBrush></Setter>
+        <Setter Property="BorderBrush"><LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%"><GradientStop Color="#8CFFFFFF" Offset="0"/><GradientStop Color="#14FFFFFF" Offset=".5"/><GradientStop Color="#4DFFFFFF" Offset="1"/></LinearGradientBrush></Setter>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="BoxShadow" Value="0 10 32 0 #30000000"/>
+    </Style>
+
+    <Style Selector="Button.Round">
+        <Setter Property="Foreground" Value="White"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="FontWeight" Value="Normal"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Panel x:Name="root" Background="Transparent" RenderTransform="scale(1)">
+                    <Panel.Transitions><Transitions><TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.2" Easing="BackEaseOut"/></Transitions></Panel.Transitions>
+                    <Border x:Name="b" CornerRadius="999" Background="White" Opacity="0"><Border.Transitions><Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.2"/></Transitions></Border.Transitions></Border>
+                    <ContentPresenter x:Name="content" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Panel>
+            </ControlTemplate>
+        </Setter>
+        <Style Selector="^:pressed /template/ Panel#root"><Setter Property="RenderTransform" Value="scale(.9)"/></Style>
+        <Style Selector="^:disabled"><Setter Property="Opacity" Value=".4"/></Style>
+        <Style Selector="^:pointerover /template/ Border#b"><Setter Property="Opacity" Value=".08"/></Style>
+    </Style>
+    <Style Selector="Button.QueueAdd, Button.BareIcon">
+        <Setter Property="Foreground" Value="White"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="FontWeight" Value="Normal"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="Width" Value="30"/>
+        <Setter Property="Height" Value="30"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Panel x:Name="root" Background="Transparent" RenderTransform="scale(1)">
+                    <Panel.Transitions><Transitions><TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.2" Easing="BackEaseOut"/></Transitions></Panel.Transitions>
+                    <Border x:Name="b" CornerRadius="999" Background="White" Opacity="0"><Border.Transitions><Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.2"/></Transitions></Border.Transitions></Border>
+                    <ContentPresenter x:Name="content" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Panel>
+            </ControlTemplate>
+        </Setter>
+        <Style Selector="^:pressed /template/ Panel#root"><Setter Property="RenderTransform" Value="scale(.86)"/></Style>
+        <Style Selector="^:disabled"><Setter Property="Opacity" Value=".4"/></Style>
+        <Style Selector="^:pointerover /template/ Border#b"><Setter Property="Opacity" Value=".16"/></Style>
+    </Style>
+    <Style Selector="Button.QueueAdd"><Setter Property="Opacity" Value=".35"/></Style>
+    <Style Selector="ListBoxItem:pointerover Button.QueueAdd"><Setter Property="Opacity" Value="1"/></Style>
+    <Style Selector="Button.Action, Button.GlassIcon">
+        <Setter Property="Foreground" Value="White"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Padding" Value="14,0"/>
+        <Setter Property="MinHeight" Value="32"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Panel x:Name="root" Background="Transparent" RenderTransform="scale(1)">
+                    <Panel.Transitions><Transitions><TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.2" Easing="BackEaseOut"/></Transitions></Panel.Transitions>
+                    <Border x:Name="b" CornerRadius="16" Background="#17FFFFFF" BorderBrush="#24FFFFFF" BorderThickness="1"><Border.Transitions><Transitions><BrushTransition Property="Background" Duration="0:0:0.2"/></Transitions></Border.Transitions></Border>
+                    <Border x:Name="active" CornerRadius="16" Background="#F2FFFFFF" Opacity="0"><Border.Transitions><Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.2"/></Transitions></Border.Transitions></Border>
+                    <ContentPresenter x:Name="content" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Panel>
+            </ControlTemplate>
+        </Setter>
+        <Style Selector="^:pressed /template/ Panel#root"><Setter Property="RenderTransform" Value="scale(.94)"/></Style>
+        <Style Selector="^:disabled"><Setter Property="Opacity" Value=".4"/></Style>
+        <Style Selector="^:pointerover /template/ Border#b"><Setter Property="Background" Value="#2EFFFFFF"/><Setter Property="BorderBrush" Value="#47FFFFFF"/></Style>
+        <Style Selector="^.on"><Setter Property="Foreground" Value="#FF141418"/></Style>
+        <Style Selector="^.on /template/ Border#active"><Setter Property="Opacity" Value="1"/></Style>
+    </Style>
+    <Style Selector="Button.GlassIcon"><Setter Property="Width" Value="32"/><Setter Property="Height" Value="32"/><Setter Property="MinHeight" Value="0"/><Setter Property="Padding" Value="0"/><Setter Property="FontSize" Value="14"/></Style>
+    <Style Selector="Button.PlayCircle">
+        <Setter Property="Foreground" Value="#FF121216"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Panel x:Name="root" Background="Transparent" RenderTransform="scale(1)">
+                    <Panel.Transitions><Transitions><TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.2" Easing="BackEaseOut"/></Transitions></Panel.Transitions>
+                    <Ellipse Fill="#F7FFFFFF"/>
+                    <ContentPresenter x:Name="content" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Panel>
+            </ControlTemplate>
+        </Setter>
+        <Style Selector="^:pressed /template/ Panel#root"><Setter Property="RenderTransform" Value="scale(.92)"/></Style>
+        <Style Selector="^:disabled"><Setter Property="Opacity" Value=".4"/></Style>
+        <Style Selector="^:pointerover:not(:pressed) /template/ Panel#root"><Setter Property="RenderTransform" Value="scale(1.06)"/></Style>
+    </Style>
+    <Style Selector="RadioButton.Pill">
+        <Setter Property="Foreground" Value="White"/>
+        <Setter Property="MinHeight" Value="0"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template"><ControlTemplate>
+            <Panel Background="Transparent"><Border x:Name="b" CornerRadius="14" Background="White" Opacity="0"><Border.Transitions><Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.2"/></Transitions></Border.Transitions></Border><ContentPresenter x:Name="label" Content="{TemplateBinding Content}" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="16,6" Opacity=".6"/></Panel>
+        </ControlTemplate></Setter>
+        <Style Selector="^:pointerover /template/ Border#b"><Setter Property="Opacity" Value=".07"/></Style>
+        <Style Selector="^:checked /template/ ContentPresenter#label"><Setter Property="Opacity" Value="1"/></Style>
+    </Style>
+    <Style Selector="RadioButton.NavItem">
+        <Setter Property="Foreground" Value="White"/>
+        <Setter Property="GroupName" Value="SettingsNav"/>
+        <Setter Property="Margin" Value="0,0,0,2"/>
+        <Setter Property="Height" Value="36"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template"><ControlTemplate>
+            <Panel Background="Transparent"><Border x:Name="hover" CornerRadius="12" Background="#0FFFFFFF" Opacity="0"><Border.Transitions><Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.2"/></Transitions></Border.Transitions></Border>
+                <Border x:Name="sel" CornerRadius="12" Background="#24FFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1" Opacity="0"><Border.Transitions><Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.2"/></Transitions></Border.Transitions></Border>
+                <StackPanel Orientation="Horizontal" Margin="12,0" VerticalAlignment="Center"><local:Glyph Data="{Binding $parent[RadioButton].Tag}" x:DataType="x:Object" Width="16" Height="16" Opacity=".8" VerticalAlignment="Center"/><ContentPresenter x:Name="label" Content="{TemplateBinding Content}" VerticalAlignment="Center" Margin="12,0,0,0" Opacity=".75"/></StackPanel></Panel>
+        </ControlTemplate></Setter>
+        <Style Selector="^:pointerover /template/ Border#hover"><Setter Property="Opacity" Value="1"/></Style>
+        <Style Selector="^:checked /template/ Border#sel"><Setter Property="Opacity" Value="1"/></Style>
+        <Style Selector="^:checked /template/ ContentPresenter#label"><Setter Property="Opacity" Value="1"/></Style>
+    </Style>
+    <Style Selector="RadioButton.Segment">
+        <Setter Property="Foreground" Value="White"/>
+        <Setter Property="FontSize" Value="12.5"/>
+        <Setter Property="MinWidth" Value="54"/>
+        <Setter Property="MinHeight" Value="0"/>
+        <Setter Property="Height" Value="28"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template"><ControlTemplate>
+            <Panel Background="Transparent"><Border x:Name="sel" CornerRadius="12" Background="#F2FFFFFF" Opacity="0"><Border.Transitions><Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.2"/></Transitions></Border.Transitions></Border><ContentPresenter x:Name="label" Content="{TemplateBinding Content}" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="10,0"/></Panel>
+        </ControlTemplate></Setter>
+        <Style Selector="^:checked"><Setter Property="Foreground" Value="#FF141418"/></Style>
+        <Style Selector="^:checked /template/ Border#sel"><Setter Property="Opacity" Value="1"/></Style>
+    </Style>
+    <Style Selector="TextBox.InlineSearch, TextBox.Search"><Setter Property="Foreground" Value="White"/><Setter Property="CaretBrush" Value="White"/><Setter Property="MinHeight" Value="0"/></Style>
+    <Style Selector="TextBox.InlineSearch"><Setter Property="FontSize" Value="13"/><Setter Property="Template"><ControlTemplate><Panel Background="Transparent"><ScrollViewer x:Name="PART_ScrollViewer" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden" VerticalAlignment="Center"><Panel><TextBlock x:Name="ph" Text="{TemplateBinding PlaceholderText}" Opacity=".45" IsVisible="{Binding !$parent[TextBox].Text.Length, FallbackValue=True, TargetNullValue=True}" x:DataType="x:Object" TextTrimming="CharacterEllipsis"/><TextPresenter x:Name="PART_TextPresenter" Text="{TemplateBinding Text, Mode=TwoWay}" CaretIndex="{TemplateBinding CaretIndex}" SelectionStart="{TemplateBinding SelectionStart}" SelectionEnd="{TemplateBinding SelectionEnd}" CaretBrush="White" SelectionBrush="#80FFFFFF"/></Panel></ScrollViewer></Panel></ControlTemplate></Setter></Style>
+    <Style Selector="TextBox.Search"><Setter Property="Template"><ControlTemplate><Border CornerRadius="16" Background="#1AFFFFFF" BorderBrush="#26FFFFFF" BorderThickness="1" Padding="14,10"><ScrollViewer x:Name="PART_ScrollViewer" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden" VerticalAlignment="Center"><Panel><TextBlock x:Name="ph" Text="{TemplateBinding PlaceholderText}" Opacity=".45" IsVisible="{Binding !$parent[TextBox].Text.Length, FallbackValue=True, TargetNullValue=True}" x:DataType="x:Object" TextTrimming="CharacterEllipsis"/><TextPresenter x:Name="PART_TextPresenter" Text="{TemplateBinding Text, Mode=TwoWay}" CaretIndex="{TemplateBinding CaretIndex}" SelectionStart="{TemplateBinding SelectionStart}" SelectionEnd="{TemplateBinding SelectionEnd}" CaretBrush="White" SelectionBrush="#80FFFFFF"/></Panel></ScrollViewer></Border></ControlTemplate></Setter></Style>
+    <Style Selector="Border.SearchPillStyle"><Setter Property="CornerRadius" Value="16"/><Setter Property="Background" Value="#17FFFFFF"/><Setter Property="BorderBrush" Value="#24FFFFFF"/><Setter Property="BorderThickness" Value="1"/><Setter Property="ClipToBounds" Value="True"/></Style>
+    <Style Selector="Border.SearchPillStyle:pointerover"><Setter Property="Background" Value="#21FFFFFF"/><Setter Property="BorderBrush" Value="#3DFFFFFF"/></Style>
+    <Style Selector="Border.SearchPillStyle:focus-within"><Setter Property="Background" Value="#26FFFFFF"/><Setter Property="BorderBrush" Value="#5CFFFFFF"/></Style>
+
+    <Style Selector="ListBoxItem">
+        <Setter Property="Padding" Value="8"/><Setter Property="Foreground" Value="White"/>
+        <Setter Property="Template"><ControlTemplate><Panel Background="Transparent">
+            <Border x:Name="sel" CornerRadius="16" Background="#20FFFFFF" Opacity="0"><Border.Transitions><Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.2"/></Transitions></Border.Transitions></Border>
+            <Border x:Name="hov" CornerRadius="16" Background="#14FFFFFF" Opacity="0"><Border.Transitions><Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.2"/></Transitions></Border.Transitions></Border>
+            <ContentPresenter x:Name="row" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Margin="{TemplateBinding Padding}"/>
+        </Panel></ControlTemplate></Setter>
+        <Style Selector="^:pointerover /template/ Border#hov"><Setter Property="Opacity" Value="1"/></Style>
+        <Style Selector="^:selected /template/ Border#sel"><Setter Property="Opacity" Value="1"/></Style>
+    </Style>
+
+    <Style Selector="Slider.Seek">
+        <Setter Property="MinHeight" Value="0"/>
+        <Setter Property="Template"><ControlTemplate>
+            <Grid Height="20" Background="Transparent">
+                <Border Height="5" CornerRadius="3" Background="#38FFFFFF"/>
+                <Track x:Name="PART_Track" Orientation="Horizontal" Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}" Value="{TemplateBinding Value, Mode=TwoWay}">
+                    <Track.DecreaseButton><RepeatButton x:Name="PART_DecreaseButton" Focusable="False"><RepeatButton.Template><ControlTemplate><Panel Background="Transparent"><Border Height="5" CornerRadius="3" Background="White" Margin="0,0,-7,0"/></Panel></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseButton>
+                    <Track.IncreaseButton><RepeatButton x:Name="PART_IncreaseButton" Focusable="False"><RepeatButton.Template><ControlTemplate><Panel Background="Transparent"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.IncreaseButton>
+                    <Thumb x:Name="thumb" Width="14" Height="14"><Thumb.Template><ControlTemplate><Border CornerRadius="7" Background="White" BoxShadow="0 1 5 0 #66000000"/></ControlTemplate></Thumb.Template>
+                        <Thumb.Transitions><Transitions><TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.15"/></Transitions></Thumb.Transitions></Thumb>
+                </Track>
+            </Grid>
+        </ControlTemplate></Setter>
+        <Style Selector="^ /template/ Thumb#thumb"><Setter Property="RenderTransform" Value="scale(1)"/></Style>
+        <Style Selector="^:pointerover /template/ Thumb#thumb"><Setter Property="RenderTransform" Value="scale(1.2)"/></Style>
+    </Style>
+
+    <Style Selector="ToggleButton.Switch">
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template"><ControlTemplate>
+            <Border x:Name="track" Width="48" Height="29" CornerRadius="15" Background="#3DFFFFFF"><Border.Transitions><Transitions><BrushTransition Property="Background" Duration="0:0:0.2"/></Transitions></Border.Transitions>
+                <Border x:Name="knob" Width="23" Height="23" CornerRadius="12" Background="White" BoxShadow="0 1 4 0 #59000000" HorizontalAlignment="Left" Margin="3,0,0,0" RenderTransform="translateX(0px)">
+                    <Border.Transitions><Transitions><TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.25" Easing="CubicEaseOut"/></Transitions></Border.Transitions>
+                </Border>
+            </Border>
+        </ControlTemplate></Setter>
+        <Style Selector="^:checked /template/ Border#track"><Setter Property="Background" Value="#34C759"/></Style>
+        <Style Selector="^:checked /template/ Border#knob"><Setter Property="RenderTransform" Value="translateX(19px)"/></Style>
+    </Style>
+
+    <Style Selector="Border.SettingsCard"><Setter Property="CornerRadius" Value="16"/><Setter Property="Background" Value="#10FFFFFF"/><Setter Property="BorderBrush" Value="#1AFFFFFF"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Padding" Value="16,14"/><Setter Property="Margin" Value="0,12,0,0"/></Style>
+    <Style Selector="TextBlock.SectionTitle"><Setter Property="FontSize" Value="19"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+    <Style Selector="TextBlock.SectionHint"><Setter Property="FontSize" Value="12.5"/><Setter Property="Opacity" Value=".55"/><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,3,0,0"/></Style>
+    <Style Selector="TextBlock.RowTitle"><Setter Property="FontSize" Value="14"/><Setter Property="FontWeight" Value="Medium"/><Setter Property="TextTrimming" Value="CharacterEllipsis"/></Style>
+    <Style Selector="TextBlock.RowHint"><Setter Property="FontSize" Value="12"/><Setter Property="Opacity" Value=".55"/><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,2,0,0"/></Style>
+    <Style Selector="Border.RowDivider"><Setter Property="Height" Value="1"/><Setter Property="Background" Value="#14FFFFFF"/><Setter Property="Margin" Value="0,13"/></Style>
+</Styles>

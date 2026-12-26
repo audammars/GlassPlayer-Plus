@@ -21,7 +21,7 @@ class AppSettings
     public int CrossfadeSeconds { get; set; }           // 0 = off; 3 / 6 / 9 / 12
     public DateTime SpotifyCooldownUntilUtc { get; set; } // set when Spotify rate-limits playlist sync
 
-    static readonly string File_ = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GlassPlayer", "settings.json");
+    static readonly string File_ = Path.Combine(AppPaths.Roaming, "settings.json");
 
     public static AppSettings Load()
     {
