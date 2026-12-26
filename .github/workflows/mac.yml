@@ -1,0 +1,65 @@
+# Builds the Mac app, then installs each download on a fresh Mac and tests it there.
+name: Mac app
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, mac-version]
+    paths: ["GlassPlayer/**", "GlassPlayer.Mac/**", ".github/workflows/mac.yml"]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, os: macos-15 }
+          - { arch: x64, os: macos-15-intel }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - run: bash GlassPlayer.Mac/build-mac.sh ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with: { name: "GlassPlayer-mac-${{ matrix.arch }}", path: GlassPlayer.Mac/bin/*.dmg, if-no-files-found: error }
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, os: macos-15 }
+          - { arch: x64, os: macos-15-intel }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: "GlassPlayer-mac-${{ matrix.arch }}" }
+      - name: Install from the .dmg
+        run: |
+          hdiutil attach -nobrowse -mountpoint /tmp/dmg ./*.dmg
+          cp -Rp "/tmp/dmg/GlassPlayer+.app" /Applications/
+          codesign --verify --strict --verbose=2 "/Applications/GlassPlayer+.app"
+      - name: Open it the normal way
+        run: |
+          open -a "GlassPlayer+"
+          sleep 12
+          pgrep -lx GlassPlayer
+          pkill -x GlassPlayer
+      - name: Self-test
+        run: |
+          export GLASSPLAYER_DATA="$RUNNER_TEMP/data"
+          "/Applications/GlassPlayer+.app/Contents/MacOS/GlassPlayer" --selftest "$PWD/selftest" &
+          APP=$!
+          ( sleep 480; kill -9 $APP ) 2>/dev/null &
+          wait $APP
+      - name: Logs
+        if: always()
+        run: |
+          cat "$RUNNER_TEMP"/data/*.log 2>/dev/null | sed 's/https[^ ]*/<link>/g' | tail -80 || true
+          rm -rf selftest/demo
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "selftest-${{ matrix.arch }}", path: selftest }
